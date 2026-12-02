@@ -1,0 +1,70 @@
+{
+  "name": "networksim",
+  "productName": "NetworkSim",
+  "version": "0.1.0",
+  "description": "Industrial network emulator with PRP/HSR, VLAN and packet capture",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "electron": "electron .",
+    "start": "vite build && electron .",
+    "dist:win": "vite build && electron-builder --win nsis --x64",
+    "dist:mac": "vite build && electron-builder --mac dir"
+  },
+  "build": {
+    "appId": "dev.networksim.app",
+    "productName": "NetworkSim",
+    "files": [
+      "dist/index.html",
+      "dist/assets/**",
+      "electron/**"
+    ],
+    "extraResources": [
+      {
+        "from": "../agent",
+        "to": "agent",
+        "filter": [
+          "src/**",
+          "lre/**",
+          "package.json"
+        ]
+      },
+      {
+        "from": "../agent/node_modules/ws",
+        "to": "agent/node_modules/ws"
+      }
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "asarUnpack": [
+      "electron/lima-netsim.yaml"
+    ],
+    "mac": {
+      "target": "dir",
+      "category": "public.app-category.developer-tools"
+    },
+    "directories": {
+      "output": "release"
+    }
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "@xyflow/react": "^13.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0",
+    "vite": "^8.4.1"
+  }
+}

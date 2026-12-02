@@ -1,0 +1,22 @@
+# Lima VM used by NetworkSim on macOS (created automatically on first launch).
+# Ubuntu 26.04: kernel 7.x has the hsr module with PRP and HSR interlink (RedBox).
+base: template:ubuntu-26.04
+cpus: 2
+memory: 3GiB
+disk: 20GiB
+containerd:
+  system: false
+  user: false
+provision:
+  - mode: system
+    script: |
+      #!/bin/sh
+      set -eux
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update
+      apt-get install -y --no-install-recommends nodejs tcpdump ethtool iproute2 iputils-ping python3 iperf3 traceroute
+      modprobe hsr || true
+      echo hsr > /etc/modules-load.d/netsim.conf
+portForwards:
+  - guestPort: 7070
+    hostIP: 127.0.0.1
