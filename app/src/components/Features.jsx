@@ -113,6 +113,61 @@ function HostFeatures({ n, cat, c, set, st, running }) {
 
       {cat.role !== 'router' && (
         <>
+          <h4>IEC 61850 MMS</h4>
+          <Check label="MMS server (TCP 102)" checked={apps.mmsServer?.enabled} onChange={(v) => setApp('mmsServer', { enabled: v })} />
+          {apps.mmsServer?.enabled && (
+            <Field label="IED name (logical devices = <IED>LD0 / PROT / MEAS)">
+              <Text value={apps.mmsServer.iedName ?? ''} placeholder={n.name.replace(/[^A-Za-z0-9]/g, '') || 'IED1'} onCommit={(v) => setApp('mmsServer', { iedName: v.trim() || undefined })} />
+            </Field>
+          )}
+          {live.mmsServer && (
+            <>
+              <table className="tbl"><tbody>
+                <tr><td className="muted">Logical devices</td><td className="mono">{live.mmsServer.domains.join(', ')}</td></tr>
+                <tr><td className="muted">Clients</td><td>{live.mmsServer.clients.length ? live.mmsServer.clients.map((x) => x.peer.split(':')[0]).join(', ') : 'none'} · {live.mmsServer.requests} requests</td></tr>
+                <tr><td className="muted">XCBR1 Pos</td><td><b className={live.mmsServer.breaker === 'on' ? 'good' : 'bad'}>{live.mmsServer.breaker === 'on' ? 'CLOSED' : live.mmsServer.breaker === 'off' ? 'OPEN' : live.mmsServer.breaker.toUpperCase()}</b>{live.mmsServer.trip && <span className="bad"> · TRIP</span>}</td></tr>
+                <tr><td className="muted">MMXU1</td><td className="mono">U {live.mmsServer.meas.U[0]} kV · I {live.mmsServer.meas.I[0]} A · {live.mmsServer.meas.f} Hz · P {live.mmsServer.meas.P} MW</td></tr>
+              </tbody></table>
+              <div className="btnrow">
+                <button className="mini" onClick={() => cmd({ cmd: 'breaker', close: false })}>Open breaker (local)</button>
+                <button className="mini" onClick={() => cmd({ cmd: 'breaker', close: true })}>Close breaker (local)</button>
+              </div>
+              {live.mmsServer.log?.length > 0 && <div className="mono small muted">{live.mmsServer.log.slice(-3).map((l) => <div key={l}>{l}</div>)}</div>}
+            </>
+          )}
+          <Check label="MMS client (SCADA / gateway)" checked={apps.mmsClient?.enabled} onChange={(v) => setApp('mmsClient', { enabled: v })} />
+          {apps.mmsClient?.enabled && (
+            <div className="grid2">
+              <Field label="IED IP"><Text value={apps.mmsClient.target ?? ''} placeholder="10.0.0.21" onCommit={(v) => setApp('mmsClient', { target: v.trim() })} /></Field>
+              <Field label="Poll interval (ms)"><Text value={String(apps.mmsClient.interval ?? 1000)} onCommit={(v) => setApp('mmsClient', { interval: num(v, 1000) })} /></Field>
+            </div>
+          )}
+          {apps.mmsClient?.enabled && !apps.mmsClient.target && <div className="muted small">Set the IED IP address to associate.</div>}
+          {live.mmsClient && (
+            <>
+              <div className="small">
+                {live.mmsClient.error ? <span className="bad">{live.mmsClient.error}</span> : <span className="good">associated</span>}
+                {live.mmsClient.identify && <> · {live.mmsClient.identify.vendor} {live.mmsClient.identify.model}</>} · rtt {live.mmsClient.rtt_ms ?? '—'} ms · polls {live.mmsClient.ok}
+              </div>
+              {Object.entries(live.mmsClient.model || {}).flatMap(([d, lns]) => lns.filter((x) => x.startsWith('CSWI')).map((ln) => (
+                <div key={d + ln} className="btnrow">
+                  <span className="small mono">{d}/{ln}</span>
+                  <button className="mini" onClick={() => cmd({ cmd: 'mms-operate', ref: `${d}/${ln}`, close: false })}>Open</button>
+                  <button className="mini" onClick={() => cmd({ cmd: 'mms-operate', ref: `${d}/${ln}`, close: true })}>Close</button>
+                </div>
+              )))}
+              {live.mmsClient.lastCmd && <div className="small muted">last command: {live.mmsClient.lastCmd}</div>}
+              {Object.keys(live.mmsClient.values || {}).length > 0 && (
+                <details open>
+                  <summary>Data model values ({Object.keys(live.mmsClient.values).length})</summary>
+                  <table className="tbl"><tbody>
+                    {Object.entries(live.mmsClient.values).map(([k, v]) => <tr key={k}><td className="mono">{k.replace(/^[^/]*\//, '')}</td><td><b>{String(v)}</b></td></tr>)}
+                  </tbody></table>
+                </details>
+              )}
+            </>
+          )}
+
           <h4>IEC 61850 GOOSE</h4>
           <Check label="Publisher" checked={apps.goosePub?.enabled} onChange={(v) => setApp('goosePub', { enabled: v })} />
           {apps.goosePub?.enabled && (
@@ -144,7 +199,7 @@ function HostFeatures({ n, cat, c, set, st, running }) {
               <thead><tr><th>gocb</th><th>st/sq</th><th>Values</th><th>OK</th></tr></thead>
               <tbody>{live.gooseSub.map((g) => (
                 <tr key={g.gocbRef}><td title={g.src}>{g.goID || g.gocbRef}</td><td>{g.stNum}/{g.sqNum}</td>
-                  <td>{(g.values || []).map(String).join(', ')}</td><td>{g.valid ? '✓' : <span className="bad">TAL!</span>}{g.outOfSeq ? ` (${g.outOfSeq} oos)` : ''}</td></tr>
+                  <td>{(g.values || []).map(String).join(', ')}</td><td>{g.valid ? <span className="good">OK</span> : <span className="bad">TAL expired</span>}{g.outOfSeq ? ` (${g.outOfSeq} oos)` : ''}</td></tr>
               ))}</tbody>
             </table>
           )}

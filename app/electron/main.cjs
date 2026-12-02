@@ -2,7 +2,7 @@
 //   macOS (development): Lima VM "netsim"   -> limactl shell netsim sudo node .../agent/src/server.js
 //   Windows:             WSL2 distro "NetworkSim" -> wsl -d NetworkSim -u root node /opt/netsim/agent/src/server.js
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -26,7 +26,11 @@ const WSL_DISTRO = process.env.NETSIM_WSL_DISTRO || 'NetworkSim';
 // Ubuntu WSL root filesystem used to create the private WSL2 distro on Windows.
 const WSL_ROOTFS_URL = process.env.NETSIM_WSL_ROOTFS ||
   'https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz';
-const PKGS = 'nodejs tcpdump ethtool iproute2 iputils-ping python3 iperf3 traceroute';
+const PKGS = 'nodejs tcpdump ethtool iproute2 iputils-ping python3 iperf3 traceroute lldpd linuxptp';
+// Installs only what is missing, so VMs/distros created by older versions get new dependencies.
+const ENSURE_PKGS = `export DEBIAN_FRONTEND=noninteractive; missing=""; for p in ${PKGS}; do dpkg -s $p >/dev/null 2>&1 || missing="$missing $p"; done; ` +
+  'if [ -n "$missing" ]; then echo "installing:$missing"; apt-get update && apt-get install -y --no-install-recommends $missing; fi; ' +
+  'systemctl disable --now lldpd >/dev/null 2>&1 || true; modprobe hsr 2>/dev/null || true';
 
 function limactlPath() {
   const bundled = app.isPackaged ? path.join(process.resourcesPath, 'lima', 'bin', 'limactl') : null;
@@ -66,6 +70,7 @@ async function setupMac() {
     if (r.code !== 0) return null;
   }
   await step(limactl, ['start', LIMA_VM, '--tty=false']);
+  await step(limactl, ['shell', LIMA_VM, '--', 'sudo', 'sh', '-c', ENSURE_PKGS]);
   let server = path.join(agentDir(), 'src', 'server.js');
   if (app.isPackaged) {
     // the app bundle is not mounted in the VM: copy the agent in
@@ -99,6 +104,7 @@ async function setupWindows() {
     await step('wsl.exe', ['-d', WSL_DISTRO, '-u', 'root', '--', 'sh', '-c',
       `export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y --no-install-recommends ${PKGS}`]);
   }
+  await step('wsl.exe', ['-d', WSL_DISTRO, '-u', 'root', '--', 'sh', '-c', ENSURE_PKGS]);
   const server = toWslPath(path.join(agentDir(), 'src', 'server.js'));
   return { cmd: 'wsl.exe', args: ['-d', WSL_DISTRO, '-u', 'root', '--', 'node', server] };
 }
@@ -116,8 +122,34 @@ async function agentAlive() {
   } catch { return false; }
 }
 
+async function agentVersion() {
+  try {
+    const r = await fetch(`http://127.0.0.1:${AGENT_PORT}/api/health`, { signal: AbortSignal.timeout(4000) });
+    return (await r.json()).version || '?';
+  } catch { return null; }
+}
+
+/** Stop a backend running in the VM / WSL distro even if this app did not start it. */
+function killRemoteAgent() {
+  const pat = '[s]rc/server.js';
+  let r;
+  if (process.platform === 'darwin') {
+    const limactl = limactlPath();
+    if (limactl) r = spawnSync(limactl, ['shell', LIMA_VM, '--', 'sudo', 'pkill', '-INT', '-f', pat], { timeout: 8000 });
+  } else if (process.platform === 'win32') {
+    r = spawnSync('wsl.exe', ['-d', WSL_DISTRO, '-u', 'root', '--', 'pkill', '-INT', '-f', pat], { timeout: 8000, windowsHide: true });
+  }
+  return r?.status === 0;
+}
+
 async function startAgent() {
-  if (await agentAlive()) { pushLog('Backend already running.\n'); return; }
+  if (await agentAlive()) {
+    const v = await agentVersion();
+    if (v === app.getVersion()) { pushLog(`Backend ${v} already running.\n`); return; }
+    pushLog(`Backend ${v} is running but this app is ${app.getVersion()}: restarting it.\n`);
+    killRemoteAgent();
+    for (let i = 0; i < 20 && await agentAlive(); i++) await new Promise((r) => setTimeout(r, 500));
+  }
   let c;
   if (process.platform === 'darwin') c = await setupMac();
   else if (process.platform === 'win32') c = await setupWindows();
@@ -176,8 +208,9 @@ ipcMain.handle('open-in-wireshark', async (_e, { data, name }) => {
 
 // Watchdog: (re)start the backend whenever it is not answering.
 let starting = false;
+let quitting = false;
 async function ensureAgent() {
-  if (starting || agentProc) return;
+  if (quitting || starting || agentProc) return;
   if (await agentAlive()) return;
   starting = true;
   try { await startAgent(); } finally { starting = false; }
@@ -188,4 +221,12 @@ app.whenReady().then(() => {
   ensureAgent();
   setInterval(ensureAgent, 5000);
 });
-app.on('window-all-closed', () => { stopAgent(); setTimeout(() => app.quit(), 600); });
+app.on('window-all-closed', () => app.quit());
+// Cmd+Q / app.quit() do not emit window-all-closed: always stop the backend here, also one that
+// survived an earlier crash, so the next launch never reuses a stale backend.
+app.on('before-quit', () => {
+  if (quitting) return;
+  quitting = true;
+  stopAgent();
+  killRemoteAgent();
+});

@@ -1,3 +1,4 @@
+import Icon from './Icon.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { PcapStream, writePcap } from '../pcap/pcap.js';
@@ -85,7 +86,7 @@ export default function CaptureView({ cap, visible }) {
   return (
     <div className="capture" style={{ display: visible ? 'flex' : 'none' }}>
       <div className="cap-toolbar">
-        <button onClick={running ? stop : start} className={running ? 'danger' : ''}>{running ? '■ Stop' : '▶ Start'}</button>
+        <button onClick={running ? stop : start} className={running ? 'danger' : ''}>{running ? 'Stop' : 'Start'}</button>
         <button onClick={() => { setPackets([]); setSelected(null); t0.current = null; }}>Clear</button>
         <input
           className={`filter ${filterText ? (filterValid ? 'ok' : 'bad') : ''}`}
@@ -147,7 +148,7 @@ function TreeNode({ node, onHl, defaultOpen = false }) {
   return (
     <div className="tn">
       <div className="tn-label" onClick={() => { if (has) setOpen(!open); onHl(node.range); }}>
-        <span className="tn-tw">{has ? (open ? '▾' : '▸') : ' '}</span>{node.label}
+        <span className="tn-tw">{has ? <Icon name={open ? 'down' : 'right'} size={10} /> : ' '}</span>{node.label}
       </div>
       {open && has && <div className="tn-kids">{node.children.map((c, i) => <TreeNode key={i} node={c} onHl={onHl} />)}</div>}
     </div>

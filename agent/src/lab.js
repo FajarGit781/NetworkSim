@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync } from 'node:fs';
 import { CATALOG, portsOf, defaultSwitchConfig, defaultHostConfig, deepMerge } from './catalog.js';
+import { cidrList, toCidr } from './ipaddr.js';
 import {
   log, ip, ipTry, nsIp, nsIpTry, nsBridge, nsBridgeTry, nsRun, nsIpJson, run,
 } from './sh.js';
@@ -28,6 +29,10 @@ const sanitizeId = (id) => {
   if (!/^[a-zA-Z0-9]{1,8}$/.test(id)) throw new Error(`invalid id "${id}" (1-8 alphanumerics)`);
   return id;
 };
+// LAN-side MTU of infrastructure ports (switches, RedBoxes, DAN ports A/B). PRP adds a 6-byte
+// trailer and HSR a 6-byte tag to full-size frames, so the LANs must carry > 1500 bytes
+// (HiOS allows 1518–1530). IP interfaces of end devices stay at 1500.
+const LAN_MTU = 1530;
 const SPEED_MBIT = { 10: 10, 100: 100, 1000: 1000 };
 
 
@@ -155,7 +160,12 @@ export class Lab extends EventEmitter {
       const r = await run('ip', ['netns', 'list'], { allowFail: true });
       for (const line of r.stdout.split('\n')) {
         const ns = line.split(' ')[0];
-        if (ns.startsWith(NS_PREFIX)) await run('ip', ['netns', 'del', ns], { allowFail: true });
+        if (!ns.startsWith(NS_PREFIX)) continue;
+        // kill every process still living in the namespace (also orphans of a previous agent run:
+        // apps, ptp4l, MRP, RedBox LRE) before deleting it
+        const pids = (await run('ip', ['netns', 'pids', ns], { allowFail: true })).stdout.split(/\s+/).filter(Boolean);
+        if (pids.length) await run('kill', ['-9', ...pids], { allowFail: true });
+        await run('ip', ['netns', 'del', ns], { allowFail: true });
       }
       const links = await run('ip', ['-o', 'link', 'show'], { allowFail: true });
       for (const m of links.stdout.matchAll(new RegExp(`^\\d+: (${VETH}[a-zA-Z0-9]+)[@:]`, 'gm'))) await ipTry('link', 'del', m[1]);
@@ -271,10 +281,11 @@ export class Lab extends EventEmitter {
 
     if (cat.role === 'danp' || cat.role === 'danh') {
       const lre = lreName(node.id);
+      for (const p of ['p1', 'p2']) await nsIpTry(ns, 'link', 'set', p, 'mtu', String(LAN_MTU));
       await this.#createLre(ns, lre, cat.role === 'danp' ? 'prp' : 'hsr', {
         supervision: cfg.supervision ?? 0, hsrVersion: cfg.hsrVersion ?? 1,
       });
-      await this.#applyIface(ns, lre, { ip: cfg.ip, vlans: cfg.ifaces?.lre?.vlans, mtu: cfg.ifaces?.lre?.mtu });
+      await this.#applyIface(ns, lre, { ip: cfg.ip, vlans: cfg.ifaces?.lre?.vlans, mtu: cfg.ifaces?.lre?.mtu ?? 1500 });
       await this.#applyRoutes(ns, cfg);
       for (const p of ports) await this.#applyTc(node, p.id);
       // HSR/PRP devices have no software TX timestamps: run PTP on ports A/B (doubly attached clock, IEC 62439-3 Annex C)
@@ -293,12 +304,14 @@ export class Lab extends EventEmitter {
       'ageing_time', String(Math.round((cfg.mac?.agingTime ?? 300) * 100)),
       'mcast_snooping', cfg.igmpSnooping ? '1' : '0'];
     await nsIp(ns, ...brArgs);
+    for (const p of ports) await nsIpTry(ns, 'link', 'set', ifName(p.id), 'mtu', String(LAN_MTU));
     const bridgePorts = [];
     const lrePorts = new Set(cfg.mode !== 'switch' ? cat.lrePorts : []);
 
     if (cfg.mode === 'prp-redbox' || cfg.mode === 'hsr-redbox') {
       const lre = lreName(node.id);
       await nsIp(ns, 'link', 'add', 'il0', 'type', 'veth', 'peer', 'name', 'ilbr');
+      for (const d of ['il0', 'ilbr']) await nsRun(ns, 'ethtool', ['-K', d, 'tx', 'off'], { allowFail: true });
       await nsIp(ns, 'link', 'set', 'il0', 'up');
       if (cfg.mode === 'hsr-redbox') {
         await this.#createLre(ns, lre, 'hsr', {
@@ -354,7 +367,7 @@ export class Lab extends EventEmitter {
     const mv = cfg.mgmtVlan || 1;
     await nsBridgeTry(ns, 'vlan', 'del', 'dev', 'br0', 'vid', '1', 'self');
     await nsBridge(ns, 'vlan', 'add', 'dev', 'br0', 'vid', String(mv), 'pvid', 'untagged', 'self');
-    await this.#applyIface(ns, 'br0', { ip: cfg.ip });
+    await this.#applyIface(ns, 'br0', { ip: cfg.ip, mtu: 1500 });
     await this.#applyRoutes(ns, cfg);
     if (cfg.mrp?.enabled) await this.#startMrp(node, bridgePorts.map((b) => b.key));
     if (cfg.lldp) await this.#startLldp(node, [...bridgePorts.filter((b) => b.dev !== 'ilbr').map((b) => b.dev), ...lrePorts]);
@@ -390,13 +403,13 @@ export class Lab extends EventEmitter {
     if (mtu) await nsIpTry(ns, 'link', 'set', dev, 'mtu', String(mtu));
     await nsIp(ns, 'link', 'set', dev, enabled === false ? 'down' : 'up');
     await nsIpTry(ns, 'addr', 'flush', 'dev', dev);
-    for (const a of String(addr || '').split(/[,\s]+/).filter(Boolean)) await nsIp(ns, 'addr', 'add', a, 'dev', dev);
+    for (const a of cidrList(addr)) await nsIp(ns, 'addr', 'add', a, 'dev', dev);
     for (const v of vlans || []) {
       if (!v.id) continue;
       const sub = `${dev}.${v.id}`.slice(0, 15);
       await nsIp(ns, 'link', 'add', 'link', dev, 'name', sub, 'type', 'vlan', 'id', String(v.id));
       await nsIp(ns, 'link', 'set', sub, 'up');
-      if (v.ip) await nsIp(ns, 'addr', 'add', v.ip, 'dev', sub);
+      for (const a of cidrList(v.ip)) await nsIp(ns, 'addr', 'add', a, 'dev', sub);
     }
   }
 
@@ -404,7 +417,8 @@ export class Lab extends EventEmitter {
     if (cfg.gw) await nsIpTry(ns, 'route', 'replace', 'default', 'via', cfg.gw);
     for (const r of cfg.routes || []) {
       if (!r.dst || !r.via) continue;
-      const res = await nsIpTry(ns, 'route', 'replace', r.dst, 'via', r.via);
+      const dst = r.dst === 'default' ? 'default' : toCidr(r.dst);
+      const res = await nsIpTry(ns, 'route', 'replace', dst, 'via', r.via);
       if (!res.ok) log(`route ${r.dst} via ${r.via}: ${res.stderr.trim()}`);
     }
   }
@@ -486,7 +500,7 @@ export class Lab extends EventEmitter {
     const apps = node.config.apps || {};
     const enabled = Object.fromEntries(Object.entries(apps).filter(([, v]) => v && v.enabled));
     if (Object.keys(enabled).length) {
-      const cfgJson = JSON.stringify({ iface, ...enabled });
+      const cfgJson = JSON.stringify({ iface, name: node.name, model: CATALOG[node.type].model, ...enabled });
       const child = spawn('ip', ['netns', 'exec', ns, 'python3', '-u', IED_APP, cfgJson, appState(node.id)],
         { stdio: ['pipe', 'pipe', 'pipe'] });
       child.stderr.on('data', (d) => log(`app ${node.id}:`, d.toString().trim()));
@@ -570,6 +584,9 @@ export class Lab extends EventEmitter {
     await ip('link', 'set', tmpName, 'netns', ns);
     await nsIpTry(ns, 'link', 'del', ifName(port));
     await nsIp(ns, 'link', 'set', tmpName, 'name', ifName(port));
+    // Compute checksums in software: frames that pass through a userspace LRE (PRP RedBox) are
+    // read from raw sockets and re-sent, so a "partial" (offloaded) checksum would arrive broken.
+    await nsRun(ns, 'ethtool', ['-K', ifName(port), 'tx', 'off'], { allowFail: true });
   }
 
   async #buildLink(link) {

@@ -57,6 +57,22 @@ npm run dist:win     # release/NetworkSim Setup x.y.z.exe
 | LLDP, port mirroring, IGMP snooping, jumlah port dinamis | ✅ |
 | GOOSE / SV 9-2LE / Modbus TCP (`proto/ied.py`), PTP ptp4l (GM/slave, DAN: port A/B) | ✅ |
 | 26 template perangkat siap pakai: IED relay PRP/HSR, Merging Unit, Bay Controller, RTU/Gateway, GPS Clock, SCADA, M580, eX80 RIO, RSP PRP/HSR RedBox, BOBCAT MRM/MRC, GREYHOUND, dll. | ✅ |
-| Windows: kernel WSL2 dengan modul `hsr` | ⚠️ belum diverifikasi |
+| IEC 61850 MMS server/client (`proto/mms.py`, TCP 102: TPKT/COTP/Session/Presentation/ACSE/MMS; read, browse, direct operate) + dissector MMS | ✅ |
+| Subnet mask bebas (/0–/32, dotted mask) | ✅ |
+| Validasi topologi (loop tanpa STP/MRP, LAN A/B PRP tertukar/tergabung, port HSR salah, MRP tanpa MRM, IP duplikat, gateway salah, VLAN, PTP, target client) | ✅ |
+| Alarm runtime (broadcast storm/loop, MAC flapping, LAN PRP hilang, ring HSR/MRP terbuka, GOOSE TAL, MMS/Modbus gagal, PTP, trip) | ✅ |
+| Windows (WSL2): semua fitur kecuali DANP/DANH/HSR RedBox — kernel WSL2 standar Microsoft dibuat tanpa `CONFIG_HSR` | ⚠️ |
+
+## Windows
+
+Tidak perlu memasang Linux secara manual. Yang dibutuhkan hanya WSL2 aktif (sekali saja):
+buka PowerShell **as Administrator** → `wsl --install` → restart. Saat NetworkSim pertama kali
+dijalankan, aplikasi membuat distro WSL2 sendiri bernama `NetworkSim` (mengunduh root filesystem
+Ubuntu ±350 MB dan memasang paket yang dibutuhkan), lalu menjalankan backend di sana secara otomatis.
+Distro Ubuntu lain milik pengguna tidak disentuh.
+
+Batasan: kernel WSL2 bawaan Microsoft tidak berisi modul `hsr`, sehingga node DANP/DANH dan HSR RedBox
+tidak bisa jalan di Windows (aplikasi menampilkan error validasi bila topologi memakainya). PRP RedBox
+(userspace), switch, VLAN, RSTP, MRP, GOOSE/SV, MMS, Modbus, PTP, LLDP, capture, dan alarm tetap jalan.
 
 Spesifikasi perangkat: [docs/device-models.md](docs/device-models.md).

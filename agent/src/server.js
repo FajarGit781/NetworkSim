@@ -10,6 +10,7 @@
 //   WS   /ws/console/:id?mode=cli|shell   -> device console
 //   WS   /ws/capture/:linkId?side=a|b     -> live pcap stream (binary)
 //   WS   /ws/events                  -> topology change notifications
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -19,11 +20,14 @@ import { CATALOG, catalogForGui } from './catalog.js';
 import { HiosCli } from './cli/hios.js';
 import { readLreTables } from './lre.js';
 import { nodeStatus, nodeExec } from './status.js';
+import { AlarmMonitor } from './alarms.js';
 import { log, run, nsIpJson } from './sh.js';
 
 const PORT = Number(process.env.NETSIM_PORT || 7070);
 const HOST = process.env.NETSIM_HOST || '0.0.0.0';
+const AGENT_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const lab = new Lab();
+const alarms = new AlarmMonitor(lab);
 
 async function health() {
   const kernel = (await run('uname', ['-r'])).stdout.trim();
@@ -46,7 +50,7 @@ async function health() {
   for (const d of ['nsimpa', 'nsimpc', 'nsimpe']) await run('ip', ['link', 'del', d], { allowFail: true });
   for (const t of ['tcpdump', 'lldpd', 'ptp4l', 'python3', 'traceroute']) features[t] = (await run('which', [t], { allowFail: true })).ok;
   features.mstpd = (await run('which', ['mstpd'], { allowFail: true })).ok;
-  return { ok: true, kernel, features, version: '0.2.0' };
+  return { ok: true, kernel, features, version: AGENT_VERSION };
 }
 
 function send(res, code, body) {
@@ -82,6 +86,8 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, lab.snapshot());
     }
     if (p[1] === 'stats') return send(res, 200, await lab.stats());
+    if (p[1] === 'alarms' && !p[2]) return send(res, 200, alarms.list());
+    if (p[1] === 'alarms' && p[2] === 'ack' && req.method === 'POST') { alarms.ack((await body(req)).id || 'all'); return send(res, 200, alarms.list()); }
     if (p[1] === 'nodes' && p[3] === 'status') return send(res, 200, await nodeStatus(lab, p[2]));
     if (p[1] === 'nodes' && p[3] === 'exec' && req.method === 'POST') return send(res, 200, await nodeExec(lab, p[2], await body(req)));
     if (p[1] === 'nodes' && p[3] === 'app' && req.method === 'POST') { lab.appCommand(p[2], await body(req)); return send(res, 200, { ok: true }); }
@@ -108,6 +114,10 @@ const wss = new WebSocketServer({ noServer: true });
 const eventClients = new Set();
 lab.on('changed', () => {
   const msg = JSON.stringify({ type: 'lab', lab: lab.snapshot() });
+  for (const c of eventClients) if (c.readyState === 1) c.send(msg);
+});
+alarms.on('changed', () => {
+  const msg = JSON.stringify({ type: 'alarms', ...alarms.list() });
   for (const c of eventClients) if (c.readyState === 1) c.send(msg);
 });
 

@@ -27,6 +27,8 @@ import struct
 import sys
 import time
 
+import mms
+
 ETH_P_ALL = 0x0003
 ETH_P_GOOSE = 0x88B8
 ETH_P_SV = 0x88BA
@@ -183,6 +185,20 @@ class GoosePub:
         self.t_event = time.time()
         self.interval = self.t0
         self.next_tx = 0          # send immediately
+
+    def change_many(self, changes):
+        """Several dataset values changed by one event -> a single stNum increment."""
+        changed = False
+        for idx, value in changes.items():
+            if idx < len(self.values) and self.values[idx] != value:
+                self.values[idx] = value
+                changed = True
+        if changed:
+            self.st_num += 1
+            self.sq_num = 0
+            self.t_event = time.time()
+            self.interval = self.t0
+            self.next_tx = 0
 
     def frame(self):
         tal = int(self.interval * 2 * 1000) + 10
@@ -483,6 +499,15 @@ async def main():
         tasks.append(asyncio.create_task(ModbusServer(cfg['modbusServer'], st).run()))
     if cfg.get('modbusClient') and cfg['modbusClient'].get('target'):
         tasks.append(asyncio.create_task(ModbusClient(cfg['modbusClient'], st).run()))
+    model = mms_client = None
+    if cfg.get('mmsServer'):
+        c = cfg['mmsServer']
+        ied = c.get('iedName') or cfg.get('name') or 'IED1'
+        model = mms.IedModel(mms.sanitize(ied), gp, sp, vendor=c.get('vendor', 'NetworkSim'), model=c.get('model', cfg.get('model', 'Generic IED')))
+        tasks.append(asyncio.create_task(mms.MmsServer(c, st, model).run()))
+    if cfg.get('mmsClient') and cfg['mmsClient'].get('target'):
+        mms_client = mms.MmsClient(cfg['mmsClient'], st)
+        tasks.append(asyncio.create_task(mms_client.run()))
 
     def on_frame():
         now = time.time()
@@ -515,6 +540,10 @@ async def main():
                 gp.change(i, (not v) if isinstance(v, bool) else v + 1)
         elif c.get('cmd') == 'sv-fault' and sp:
             sp.fault = bool(c.get('on'))
+        elif c.get('cmd') == 'mms-operate' and mms_client:
+            mms_client.queue.put_nowait({'ref': c['ref'], 'close': bool(c.get('close'))})
+        elif c.get('cmd') == 'breaker' and model:
+            model.operate(bool(c.get('close')))
 
     loop.add_reader(sys.stdin.fileno(), on_cmd)
 

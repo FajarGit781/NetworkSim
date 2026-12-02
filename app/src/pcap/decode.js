@@ -1,3 +1,4 @@
+import { decodeIso } from './iso.js';
 // Packet dissector for the built-in capture viewer.
 // Produces: summary columns, a protocol tree with byte ranges (for hex highlight),
 // and a flat field map used by the display filter.
@@ -39,7 +40,7 @@ const WELL_KNOWN = { 502: 'Modbus/TCP', 102: 'IEC 61850 MMS', 2404: 'IEC 60870-5
 export const COLORS = {
   HSR: '#d6f5d6', PRP: '#e6e0ff', 'PRP-Sup': '#fff3b0', 'HSR-Sup': '#fff3b0',
   ICMP: '#fce0ff', ICMPv6: '#fce0ff', ARP: '#faf0d7', TCP: '#e7e6ff', UDP: '#daeeff', STP: '#e0e0e0',
-  'Modbus/TCP': '#c9f2ef', LLDP: '#e0e0e0', IPv6: '#eef', default: '#ffffff', error: '#ffb3b3',
+  'Modbus/TCP': '#c9f2ef', MMS: '#dfeccf', COTP: '#eef3e6', Session: '#eef3e6', LLDP: '#e0e0e0', IPv6: '#eef', default: '#ffffff', error: '#ffb3b3',
 };
 
 /** Detect a PRP Redundancy Control Trailer at the end of the frame. */
@@ -283,6 +284,14 @@ function decodeL4(b, p, end, pr, tree, f, protos, set) {
       { label: `Sequence Number (raw): ${seq}`, range: [p + 4, p + 8] }, { label: `Acknowledgment Number (raw): ${ack}`, range: [p + 8, p + 12] },
       { label: `Flags: ${hex(fl, 3)} (${flags.join(', ')})`, range: [p + 12, p + 14] }, { label: `Window: ${win}`, range: [p + 14, p + 16] },
     ] });
+    const iso = plen && (sp === 102 || dp === 102) ? decodeIso(b, p + hl, end) : null;
+    if (iso) {
+      tree.push(...iso.tree);
+      protos.push(iso.proto.toLowerCase());
+      Object.assign(f, iso.fields);
+      set(iso.proto === 'MMS' ? 'MMS' : iso.proto, iso.info);
+      return;
+    }
     if (plen) tree.push({ label: `${WELL_KNOWN[dp] || WELL_KNOWN[sp] || 'Data'} (${plen} bytes)`, range: [p + hl, end] });
     const app = plen && (WELL_KNOWN[dp] || WELL_KNOWN[sp]);
     set(app || 'TCP', `${sp} → ${dp} [${flags.join(', ')}] Seq=${seq} Win=${win} Len=${plen}`);

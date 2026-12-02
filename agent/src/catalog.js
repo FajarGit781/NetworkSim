@@ -23,6 +23,8 @@ const F = {
   ptpSlave: 'PTP (IEEE 1588) ordinary clock, slave',
   ptpGm: 'PTP grandmaster (clockClass 6, priority1 10)',
   ptpDac: 'PTP doubly-attached clock on ports A/B (IEC 62439-3 Annex C)',
+  mmsSrv: 'IEC 61850 MMS server (TCP 102): data model LD/LN/DO, read, browse, direct-operate control',
+  mmsCli: 'IEC 61850 MMS client: association, model browsing, polling, breaker control',
   modbusSrv: 'Modbus/TCP server (holding registers, simulated process values)',
   modbusCli: 'Modbus/TCP client (FC3 polling, RTT, error counters)',
   goosePub: 'IEC 61850 GOOSE publisher (stNum/sqNum, T0..Tmax retransmission)',
@@ -60,6 +62,8 @@ const goosePub = (ied, extra = {}) => ({
 });
 const svPub = (svID, extra = {}) => ({ enabled: true, svID, appid: '0x4000', dst: '01:0c:cd:04:00:01', freq: 50, samplesPerCycle: 80, current: 100, voltage: 66000, ...extra });
 const modbusServer = { enabled: true, port: 502, unit: 1 };
+const mmsServer = { enabled: true, port: 102 };
+const mmsClient = (extra = {}) => ({ enabled: true, target: '', port: 102, interval: 1000, ...extra });
 const modbusClient = (extra = {}) => ({ enabled: true, target: '', port: 502, unit: 1, address: 0, count: 8, interval: 1000, ...extra });
 
 const sw = (o) => ({ role: 'switch', cli: 'hios', icon: 'switch', modes: ['switch'], ...o, defaults: { mode: 'switch', lldp: true, ...(o.defaults || {}) } });
@@ -73,7 +77,7 @@ export const CATALOG = {
     role: 'host',
     icon: 'pc',
     description: 'Workstation for configuration and testing: ping, traceroute, tcpdump and any Linux tool from its shell.',
-    features: [...HOST_COMMON, F.modbusCli, F.ptpSlave],
+    features: [F.mmsCli, ...HOST_COMMON, F.modbusCli, F.ptpSlave],
     specs: { NICs: '1–4 × 1 GbE', OS: 'Linux shell (namespace)', Tools: 'ping, traceroute, tcpdump, curl' },
     ports: { count: 1, min: 1, max: 4, label: 'eth{n0}' },
     defaults: { ip: '', gw: '', lldp: true },
@@ -85,10 +89,10 @@ export const CATALOG = {
     role: 'host',
     icon: 'pc',
     description: 'Polls field devices over Modbus/TCP. Has two NICs (control network + office network), is time-synced by PTP and runs LLDP.',
-    features: [...HOST_COMMON, F.modbusCli, F.ptpSlave, F.gooseSub],
+    features: [F.mmsCli, ...HOST_COMMON, F.modbusCli, F.ptpSlave, F.gooseSub],
     specs: { NICs: '2 × 1 GbE', Polling: 'Modbus FC3, 1 s', Time: 'PTP slave, domain 0' },
     ports: { count: 2, min: 1, max: 4, label: 'eth{n0}' },
-    defaults: { ip: '', gw: '', lldp: true, apps: { modbusClient: modbusClient() }, ...ptp('slave') },
+    defaults: { ip: '', gw: '', lldp: true, apps: { mmsClient: mmsClient(), modbusClient: modbusClient() }, ...ptp('slave') },
   },
   hmi: {
     label: 'HMI Panel',
@@ -133,7 +137,7 @@ export const CATALOG = {
     role: 'danp',
     icon: 'danp',
     description: 'Doubly attached node with PRP: every frame is sent on LAN A and LAN B; the receiver keeps the first copy and discards the duplicate.',
-    features: [F.prp, F.dantable, F.ip, F.vlanSub, F.routes, F.ptpDac, F.modbusSrv, F.goosePub, F.gooseSub, F.tc, F.capture],
+    features: [F.mmsSrv, F.prp, F.dantable, F.ip, F.vlanSub, F.routes, F.ptpDac, F.modbusSrv, F.goosePub, F.gooseSub, F.tc, F.capture],
     specs: { Ports: 'A + B (100 Mbit/1 GbE)', Recovery: '0 ms', Supervision: '01:15:4E:00:01:00, every 2 s' },
     ports: { fixed: ['A', 'B'] },
     defaults: { ip: '', gw: '', supervision: 0 },
@@ -145,7 +149,7 @@ export const CATALOG = {
     role: 'danh',
     icon: 'danh',
     description: 'Doubly attached node in an HSR ring: frames go both ways round the ring and the duplicate is discarded. Frames for other nodes are forwarded around the ring.',
-    features: [F.hsr, F.dantable, F.ip, F.vlanSub, F.routes, F.ptpDac, F.modbusSrv, F.goosePub, F.gooseSub, F.tc, F.capture],
+    features: [F.mmsSrv, F.hsr, F.dantable, F.ip, F.vlanSub, F.routes, F.ptpDac, F.modbusSrv, F.goosePub, F.gooseSub, F.tc, F.capture],
     specs: { Ports: 'A + B ring ports', Recovery: '0 ms', 'HSR version': 'IEC 62439-3:2012 (v1)', 'Max ring': '50 nodes' },
     ports: { fixed: ['A', 'B'] },
     defaults: { ip: '', gw: '', supervision: 0, hsrVersion: 1 },
@@ -181,10 +185,10 @@ export const CATALOG = {
     role: 'danp',
     icon: 'ied',
     description: 'Bay protection relay attached to PRP LAN A/B. Publishes a trip/breaker-position GOOSE, subscribes to interlocking GOOSE and is PTP-synchronised.',
-    features: [F.prp, F.dantable, F.goosePub, F.gooseSub, F.svSub, F.ptpDac, F.modbusSrv, F.ip, F.vlanSub, F.capture],
-    specs: { Ports: 'A + B 100BASE-TX', GOOSE: 'gcbTrip, APPID 0x0001, T0 4 ms / Tmax 1 s', Time: 'PTP slave (power profile)', Protocols: 'GOOSE, SV, MMS (sim), Modbus/TCP' },
+    features: [F.mmsSrv, F.prp, F.dantable, F.goosePub, F.gooseSub, F.svSub, F.ptpDac, F.modbusSrv, F.ip, F.vlanSub, F.capture],
+    specs: { Ports: 'A + B 100BASE-TX', GOOSE: 'gcbTrip, APPID 0x0001, T0 4 ms / Tmax 1 s', Time: 'PTP slave (power profile)', Protocols: 'MMS (TCP 102), GOOSE, SV, Modbus/TCP' },
     ports: { fixed: ['A', 'B'] },
-    defaults: { ip: '', gw: '', supervision: 0, apps: { goosePub: goosePub('IED1'), gooseSub: { enabled: true }, svSub: { enabled: false } }, ...ptp('slave') },
+    defaults: { ip: '', gw: '', supervision: 0, apps: { mmsServer, goosePub: goosePub('IED1'), gooseSub: { enabled: true }, svSub: { enabled: false } }, ...ptp('slave') },
   },
   'ied-relay-hsr': {
     label: 'Protection Relay IED (HSR)',
@@ -193,10 +197,10 @@ export const CATALOG = {
     role: 'danh',
     icon: 'ied',
     description: 'Same relay with HSR ring ports, for station-bus rings. GOOSE goes both ways round the ring, so a broken link loses nothing.',
-    features: [F.hsr, F.dantable, F.goosePub, F.gooseSub, F.svSub, F.ptpDac, F.modbusSrv, F.ip, F.vlanSub, F.capture],
+    features: [F.mmsSrv, F.hsr, F.dantable, F.goosePub, F.gooseSub, F.svSub, F.ptpDac, F.modbusSrv, F.ip, F.vlanSub, F.capture],
     specs: { Ports: 'A + B HSR ring', GOOSE: 'gcbTrip, APPID 0x0001', Time: 'PTP slave', 'HSR version': 'v1' },
     ports: { fixed: ['A', 'B'] },
-    defaults: { ip: '', gw: '', supervision: 0, hsrVersion: 1, apps: { goosePub: goosePub('IED1'), gooseSub: { enabled: true } }, ...ptp('slave') },
+    defaults: { ip: '', gw: '', supervision: 0, hsrVersion: 1, apps: { mmsServer, goosePub: goosePub('IED1'), gooseSub: { enabled: true } }, ...ptp('slave') },
   },
   'merging-unit': {
     label: 'Merging Unit (SV)',
@@ -205,12 +209,12 @@ export const CATALOG = {
     role: 'danp',
     icon: 'mu',
     description: 'Digitises CT/VT signals and publishes 9-2LE Sampled Values at 80 samples per cycle (4 kHz at 50 Hz). Also publishes breaker status by GOOSE. Runs on process-bus PRP and needs PTP.',
-    features: [F.prp, F.svPub, F.goosePub, F.ptpDac, F.dantable, F.ip, F.capture],
+    features: [F.mmsSrv, F.prp, F.svPub, F.goosePub, F.ptpDac, F.dantable, F.ip, F.capture],
     specs: { Ports: 'A + B 100BASE-FX (emulated)', SV: 'MU01, APPID 0x4000, 80 smp/cycle, 4I+4U', Ratings: '100 A / 66 kV', Time: 'PTP slave (required for SV)' },
     ports: { fixed: ['A', 'B'] },
     defaults: {
       ip: '', gw: '', supervision: 0,
-      apps: { svPub: svPub('MU01'), goosePub: goosePub('MU1', { appid: '0x0002', dst: '01:0c:cd:01:00:02', goID: 'MU1_XCBR' }) },
+      apps: { mmsServer, svPub: svPub('MU01'), goosePub: goosePub('MU1', { appid: '0x0002', dst: '01:0c:cd:01:00:02', goID: 'MU1_XCBR' }) },
       ...ptp('slave'),
     },
   },
@@ -221,12 +225,12 @@ export const CATALOG = {
     role: 'danh',
     icon: 'ied',
     description: 'Bay control unit on the HSR station bus. Subscribes to protection GOOSE and SV, publishes interlocking GOOSE and serves Modbus/TCP to the gateway.',
-    features: [F.hsr, F.gooseSub, F.goosePub, F.svSub, F.modbusSrv, F.ptpDac, F.dantable, F.ip, F.capture],
+    features: [F.mmsSrv, F.hsr, F.gooseSub, F.goosePub, F.svSub, F.modbusSrv, F.ptpDac, F.dantable, F.ip, F.capture],
     specs: { Ports: 'A + B HSR ring', Interlocking: 'GOOSE APPID 0x0003', SCADA: 'Modbus/TCP :502' },
     ports: { fixed: ['A', 'B'] },
     defaults: {
       ip: '', gw: '', supervision: 0, hsrVersion: 1,
-      apps: { gooseSub: { enabled: true }, svSub: { enabled: true }, modbusServer,
+      apps: { mmsServer, gooseSub: { enabled: true }, svSub: { enabled: true }, modbusServer,
         goosePub: goosePub('BCU1', { appid: '0x0003', dst: '01:0c:cd:01:00:03', goID: 'BCU1_ILOCK', dataset: [true, false], names: ['CILO1.EnaOpn', 'CILO1.EnaCls'] }) },
       ...ptp('slave'),
     },
@@ -238,10 +242,10 @@ export const CATALOG = {
     role: 'host',
     icon: 'rtu',
     description: 'Gateway between the station LAN and the control-centre WAN. Routes between its ports, polls IEDs with Modbus/TCP and re-serves the data to SCADA.',
-    features: [...HOST_COMMON, F.fwd, F.modbusCli, F.modbusSrv, F.gooseSub, F.ptpSlave],
+    features: [F.mmsCli, ...HOST_COMMON, F.fwd, F.modbusCli, F.modbusSrv, F.gooseSub, F.ptpSlave],
     specs: { NICs: '2–4 × 1 GbE', Upstream: 'Modbus/TCP server :502', Downstream: 'Modbus/TCP client', Routing: 'IP forwarding on' },
     ports: { count: 2, min: 2, max: 4, label: 'ETH{n}' },
-    defaults: { ip: '', gw: '', lldp: true, ipForward: true, apps: { modbusServer, modbusClient: modbusClient(), gooseSub: { enabled: true } }, ...ptp('slave') },
+    defaults: { ip: '', gw: '', lldp: true, ipForward: true, apps: { mmsClient: mmsClient(), modbusServer, modbusClient: modbusClient(), gooseSub: { enabled: true } }, ...ptp('slave') },
   },
 
   // ============================================================== Modicon-style

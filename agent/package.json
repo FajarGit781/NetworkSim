@@ -1,6 +1,6 @@
 {
   "name": "netsim-agent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "NetworkSim emulation agent: runs inside Linux (Lima VM / WSL2), builds namespaces, veth links, PRP/HSR, VLAN bridges, captures.",
   "type": "module",
   "main": "src/server.js",

@@ -14,7 +14,8 @@ provision:
       set -eux
       export DEBIAN_FRONTEND=noninteractive
       apt-get update
-      apt-get install -y --no-install-recommends nodejs tcpdump ethtool iproute2 iputils-ping python3 iperf3 traceroute
+      apt-get install -y --no-install-recommends nodejs tcpdump ethtool iproute2 iputils-ping python3 iperf3 traceroute lldpd linuxptp
+      systemctl disable --now lldpd || true
       modprobe hsr || true
       echo hsr > /etc/modules-load.d/netsim.conf
 portForwards:

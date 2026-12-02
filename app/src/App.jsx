@@ -7,49 +7,69 @@ import '@xyflow/react/dist/style.css';
 import { api, initApi } from './api.js';
 import { EXAMPLES } from './examples.js';
 import { portsFor, withTemplate } from './ports.js';
+import { validate } from './validate.js';
+import ProblemsView from './components/ProblemsView.jsx';
 import { DeviceIcon } from './components/icons.jsx';
+import Icon from './components/Icon.jsx';
 import Inspector from './components/Inspector.jsx';
 import Terminal from './components/Terminal.jsx';
 import CaptureView from './components/CaptureView.jsx';
 
 const EMPTY = { nodes: [], links: [] };
+const TAG_CLASS = { DANP: 'c-prp', PRP: 'c-prp', DANH: 'c-hsr', HSR: 'c-hsr', MRP: 'c-mrp', RSTP: 'c-mrp', PTP: 'c-ptp', GOOSE: 'c-goose', SV: 'c-sv', Modbus: 'c-modbus', MMS: 'c-mms', Router: 'c-router' };
 const VENDOR_LABEL = { generic: 'Generic', iec61850: 'Substation (IEC 61850)', hirschmann: 'Hirschmann-style', modicon: 'Modicon-style' };
 
 // ---------- canvas pieces ----------
 function DeviceNode({ data, selected }) {
   const cut = data.state === 'stopped';
   return (
-    <div className={`dev ${selected ? 'sel' : ''} ${cut ? 'stopped' : 'live'} role-${data.role}`}>
-      <div className="dev-icon"><DeviceIcon kind={data.icon} /></div>
-      <div className="dev-name">{data.name}</div>
-      {data.badge && <div className="dev-badge">{data.badge}</div>}
-      {data.ip && <div className="dev-ip">{data.ip}</div>}
+    <div className={`dev ${selected ? 'sel' : ''} ${cut ? 'stopped' : 'live'} role-${data.role} ${data.problem ? `has-${data.problem.sev}` : ''}`}>
+      <span className={`dev-dot ${cut ? '' : 'on'}`} />
+      {data.problem && <span className={`dev-prob sev-${data.problem.sev}`} title={data.problem.text}>{data.problem.count}</span>}
+      <div className="dev-top">
+        <div className={`dev-icon role-${data.role}`}><DeviceIcon kind={data.icon} size={30} /></div>
+        <div className="dev-txt">
+          <div className="dev-name">{data.name}</div>
+          <div className="dev-ip">{data.ip || <span className="muted">no IP</span>}</div>
+        </div>
+      </div>
+      {data.tags?.length > 0 && <div className="chips">{data.tags.map((t) => <span key={t} className={`chip ${TAG_CLASS[t.split(' ')[0]] || ''}`}>{t}</span>)}</div>}
       <Handle type="source" position={Position.Bottom} id="h" className="dev-handle" />
     </div>
   );
 }
 
-function center(n) {
-  const w = n.measured?.width ?? 110; const h = n.measured?.height ?? 90;
-  return { x: n.internals.positionAbsolute.x + w / 2, y: n.internals.positionAbsolute.y + h / 2 };
+function box(n) {
+  const w = n.measured?.width ?? 158; const h = n.measured?.height ?? 70;
+  return { x: n.internals.positionAbsolute.x + w / 2, y: n.internals.positionAbsolute.y + h / 2, hw: w / 2, hh: h / 2 };
+}
+// point where the segment from the centre of `r` towards (dx,dy) leaves the card (+ gap px)
+function edgeOf(r, dx, dy, gap = 0) {
+  const len = Math.hypot(dx, dy) || 1;
+  const t = Math.min(dx ? r.hw / Math.abs(dx) : Infinity, dy ? r.hh / Math.abs(dy) : Infinity);
+  return { x: r.x + dx * t + (dx / len) * gap, y: r.y + dy * t + (dy / len) * gap };
 }
 
 function CableEdge({ id, source, target, data, selected }) {
   const s = useInternalNode(source); const t = useInternalNode(target);
   if (!s || !t) return null;
-  const a = center(s); const b = center(t);
+  const A = box(s); const B = box(t);
+  const dx = B.x - A.x; const dy = B.y - A.y;
+  const a = edgeOf(A, dx, dy); const b = edgeOf(B, -dx, -dy);
   const path = `M ${a.x} ${a.y} L ${b.x} ${b.y}`;
-  const lab = (k) => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k });
-  const pa = lab(0.22); const pb = lab(0.78); const mid = lab(0.5);
-  const color = !data.running ? '#7b8794' : data.up ? (data.lan === 'A' ? '#3fa7ff' : data.lan === 'B' ? '#ff9f43' : '#36c26b') : '#ff4d4f';
+  const pa = edgeOf(A, dx, dy, 16); const pb = edgeOf(B, -dx, -dy, 16);
+  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const color = data.problem === 'error' || data.problem === 'critical' ? '#a35a5a' : data.problem === 'warning' || data.problem === 'major' ? '#a8874f' : !data.running ? '#4a5563' : data.up ? (data.lan === 'A' ? '#6b8fb3' : data.lan === 'B' ? '#b38a62' : '#6f9a80') : '#a35a5a';
   return (
     <>
-      <BaseEdge id={id} path={path} style={{ stroke: color, strokeWidth: selected ? 4 : 2.5, strokeDasharray: data.up ? undefined : '6 5' }} />
+      <BaseEdge id={id} path={path} className={data.running && !data.up ? 'edge-cut' : ''}
+        style={{ stroke: color, strokeWidth: selected ? 3.5 : 2, strokeDasharray: data.up ? undefined : '6 5', transition: 'stroke .3s, stroke-width .15s' }} />
+      {data.running && data.up && <path d={path} className="edge-flow" />}
       <EdgeLabelRenderer>
         <div className="port-label" style={{ transform: `translate(-50%,-50%) translate(${pa.x}px,${pa.y}px)` }}>{data.pa}</div>
         <div className="port-label" style={{ transform: `translate(-50%,-50%) translate(${pb.x}px,${pb.y}px)` }}>{data.pb}</div>
-        {!data.up && <div className="cut-label" style={{ transform: `translate(-50%,-50%) translate(${mid.x}px,${mid.y}px)` }}>✂</div>}
-        {data.capturing && <div className="cap-label" style={{ transform: `translate(-50%,-50%) translate(${mid.x}px,${mid.y - 14}px)` }}>🔍</div>}
+        {!data.up && <div className="cut-label" style={{ transform: `translate(-50%,-50%) translate(${mid.x}px,${mid.y}px)` }}><Icon name="cut" size={13} /></div>}
+        {data.capturing && <div className="cap-label" style={{ transform: `translate(-50%,-50%) translate(${mid.x}px,${mid.y - 14}px)` }}><Icon name="capture" size={13} /></div>}
       </EdgeLabelRenderer>
     </>
   );
@@ -72,10 +92,15 @@ function Editor() {
   const [tabs, setTabs] = useState([]);
   const [activeTab, setActiveTab] = useState(null);
   const [menu, setMenu] = useState(null);
-  const [panelH, setPanelH] = useState(340);
+  const [panelH, setPanelH] = useState(280);
   const [log, setLog] = useState('');
   const [toast, setToast] = useState('');
   const [selNodes, setSelNodes] = useState({});
+  const [palQ, setPalQ] = useState('');
+  const [palClosed, setPalClosed] = useState({});
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [alarms, setAlarms] = useState({ active: [], history: [] });
+  const knownAlarms = useRef(new Set());
   const rf = useReactFlow();
   const wrap = useRef(null);
 
@@ -119,12 +144,29 @@ function Editor() {
     return () => clearTimeout(t);
   }, [syncKey, running]);
 
+  // runtime alarms
+  const onAlarms = (m) => {
+    setAlarms({ active: m.active || [], history: m.history || [] });
+    for (const a of m.active || []) {
+      if (knownAlarms.current.has(a.id)) continue;
+      knownAlarms.current.add(a.id);
+      notify(`ALARM (${a.severity}): ${a.text}`);
+    }
+  };
+  useEffect(() => {
+    if (!running) { setAlarms({ active: [], history: [] }); knownAlarms.current = new Set(); return undefined; }
+    api.alarms().then(onAlarms).catch(() => {});
+    const id = setInterval(() => api.alarms().then(onAlarms).catch(() => {}), 5000);
+    return () => clearInterval(id);
+  }, [running]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // pick up config changes made from the device CLI
   useEffect(() => {
     if (!running) return;
     const ws = api.ws('/ws/events');
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
+      if (m.type === 'alarms') { onAlarms(m); return; }
       if (m.type !== 'lab') return;
       setTopo((t) => {
         let changed = false;
@@ -193,6 +235,7 @@ function Editor() {
   const openTab = (tab) => {
     setTabs((ts) => (ts.some((x) => x.key === tab.key) ? ts : [...ts, tab]));
     setActiveTab(tab.key);
+    setPanelOpen(true);
   };
   const onAction = (what, id, extra) => {
     setMenu(null);
@@ -216,6 +259,11 @@ function Editor() {
   };
 
   const start = async () => {
+    const errs = problems.filter((p) => p.sev === 'error');
+    if (errs.length && !confirm(`The topology has ${errs.length} error(s):\n\n${errs.slice(0, 5).map((p) => `- ${p.msg}`).join('\n\n')}${errs.length > 5 ? `\n\n…and ${errs.length - 5} more` : ''}\n\nStart the lab anyway?`)) {
+      openTab({ key: 'problems', kind: 'problems', title: 'Problems' });
+      return;
+    }
     setBusy(true);
     try {
       await api.sync(JSON.parse(syncKey));
@@ -252,6 +300,26 @@ function Editor() {
   };
 
   // ----- react-flow mapping -----
+  const problems = useMemo(() => validate(topo, catalog, health?.features), [syncKey, catalog, health]); // eslint-disable-line react-hooks/exhaustive-deps
+  const SEV_RANK = { critical: 0, error: 0, major: 1, warning: 1, minor: 2, info: 3 };
+  const marks = useMemo(() => {
+    const nodes = {}; const links = {};
+    const put = (map, id, sev, text) => {
+      const cur = map[id];
+      if (!cur) map[id] = { sev, text, count: 1 };
+      else { cur.count += 1; cur.text += `\n${text}`; if (SEV_RANK[sev] < SEV_RANK[cur.sev]) cur.sev = sev; }
+    };
+    for (const p of problems) {
+      if (p.sev === 'info') continue;
+      p.nodes.forEach((id) => put(nodes, id, p.sev, p.msg));
+      p.links.forEach((id) => put(links, id, p.sev, p.msg));
+    }
+    for (const a of alarms.active) {
+      if (topo.links.some((l) => l.id === a.source)) put(links, a.source, a.severity, a.text);
+      else put(nodes, a.source, a.severity, a.text);
+    }
+    return { nodes, links };
+  }, [problems, alarms, topo.links]); // eslint-disable-line react-hooks/exhaustive-deps
   const capturing = new Set(tabs.filter((t) => t.kind === 'cap').map((t) => t.linkId));
   const rfNodes = useMemo(() => (catalog ? topo.nodes.map((n) => {
     const cat = catalog[n.type];
@@ -262,13 +330,13 @@ function Editor() {
     if (c.ptp?.enabled) tags.push(c.ptp.role === 'gm' ? 'PTP GM' : 'PTP');
     if (c.apps?.goosePub?.enabled || c.apps?.gooseSub?.enabled) tags.push('GOOSE');
     if (c.apps?.svPub?.enabled) tags.push('SV');
+    if (c.apps?.mmsServer?.enabled || c.apps?.mmsClient?.enabled) tags.push('MMS');
     if (c.apps?.modbusServer?.enabled || c.apps?.modbusClient?.enabled) tags.push('Modbus');
-    const badge = tags.join(' · ');
     return {
       id: n.id, type: 'device', position: { x: n.x ?? 0, y: n.y ?? 0 }, selected: !!selNodes[n.id],
-      data: { name: n.name, icon: cat.icon, ip: n.config?.ip, badge, role: cat.role, state: running ? 'live' : 'stopped' },
+      data: { name: n.name, icon: cat.icon, ip: n.config?.ip, tags, role: cat.role, problem: marks.nodes[n.id], state: running ? 'live' : 'stopped' },
     };
-  }) : []), [topo.nodes, catalog, running, selNodes]);
+  }) : []), [topo.nodes, catalog, running, selNodes, marks]);
 
   const rfEdges = useMemo(() => (catalog ? topo.links.map((l) => {
     const na = topo.nodes.find((x) => x.id === l.a.node); const nb = topo.nodes.find((x) => x.id === l.b.node);
@@ -284,9 +352,9 @@ function Editor() {
     const lan = prpLan(na, l.a.port) || prpLan(nb, l.b.port);
     return {
       id: l.id, source: l.a.node, target: l.b.node, type: 'cable', selected: sel?.kind === 'link' && sel.id === l.id,
-      data: { pa, pb, up: l.up !== false, running, lan, capturing: capturing.has(l.id) },
+      data: { pa, pb, up: l.up !== false, running, lan, capturing: capturing.has(l.id), problem: marks.links[l.id]?.sev },
     };
-  }).filter(Boolean) : []), [topo, catalog, running, sel, tabs]); // eslint-disable-line react-hooks/exhaustive-deps
+  }).filter(Boolean) : []), [topo, catalog, running, sel, tabs, marks]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onNodesChange = (changeset) => {
     const changes = changeset.toArray ? changeset.toArray() : changeset;
@@ -325,47 +393,77 @@ function Editor() {
   const groups = {};
   for (const [type, c] of Object.entries(catalog)) (groups[c.vendor] ||= []).push([type, c]);
   const feat = health?.features || {};
-  const tabsAll = [...tabs, { key: 'log', kind: 'log', title: 'Backend log' }];
+  const nErr = problems.filter((p) => p.sev === 'error').length;
+  const nWarn = problems.filter((p) => p.sev === 'warning').length;
+  const nAlarm = alarms.active.length;
+  const nUnack = alarms.active.filter((a) => !a.acked).length;
+  const tabsAll = [{ key: 'problems', kind: 'problems', title: `Problems${nErr + nWarn + nAlarm ? ` (${nErr + nWarn + nAlarm})` : ''}` }, ...tabs, { key: 'log', kind: 'log', title: 'Backend log' }];
   const active = tabsAll.find((t) => t.key === activeTab) ? activeTab : tabsAll[0].key;
 
   return (
     <div className="app" onClick={() => setMenu(null)}>
       <header className="toolbar">
-        <span className="brand">NetworkSim</span>
-        <button onClick={() => { if (confirm('New empty lab?')) loadTopo(EMPTY); }}>New</button>
-        <button onClick={openProject}>Open…</button>
-        <button onClick={saveProject}>Save…</button>
-        <select value="" onChange={(e) => { const ex = EXAMPLES[Number(e.target.value)]; if (ex) loadTopo(structuredClone(ex.topo)); }}>
-          <option value="">Examples…</option>
+        <span className="brand"><span className="logo"><Icon name="logo" size={17} /></span> NetworkSim</span>
+        <div className="tgroup">
+          <button onClick={() => { if (confirm('New empty lab?')) loadTopo(EMPTY); }}><Icon name="plus" /> New</button>
+          <button onClick={openProject}><Icon name="folder" /> Open</button>
+          <button onClick={saveProject}><Icon name="save" /> Save</button>
+        </div>
+        <select className="examples" value="" onChange={(e) => { const ex = EXAMPLES[Number(e.target.value)]; if (ex) loadTopo(structuredClone(ex.topo)); }}>
+          <option value="">Example labs…</option>
           {EXAMPLES.map((ex, i) => <option key={ex.name} value={i}>{ex.name}</option>)}
         </select>
         <div className="sep" />
         {!running
-          ? <button className="ok big" disabled={busy || !topo.nodes.length} onClick={start}>▶ Start</button>
-          : <button className="danger big" disabled={busy} onClick={stop}>■ Stop</button>}
+          ? <button className="ok big" disabled={busy || !topo.nodes.length} onClick={start}><Icon name="play" /> Start lab</button>
+          : <button className="danger big" disabled={busy} onClick={stop}><Icon name="stop" /> Stop</button>}
         {busy && <span className="spinner" />}
         <div className="grow" />
-        <span className="status" title={health ? JSON.stringify(health.features) : ''}>
-          Linux {health?.kernel} · HSR {feat.hsr ? '✓' : '✗'} · PRP {feat.prp ? '✓' : '✗'} · HSR RedBox {feat.hsrRedbox ? '✓' : '✗'} · PRP RedBox (userspace) ✓
-        </span>
+        <button className={`probbtn ${nErr ? 'sev-error' : nWarn ? 'sev-warning' : 'sev-ok'}`} onClick={() => { setActiveTab('problems'); setPanelOpen(true); }}
+          title="Topology checks">
+          <span className="pdot" /> {nErr || nWarn ? `${nErr} error${nErr === 1 ? '' : 's'} · ${nWarn} warning${nWarn === 1 ? '' : 's'}` : 'No problems'}
+        </button>
+        {running && (
+          <button className={`probbtn ${nAlarm ? `sev-alarm ${nUnack ? 'unack' : ''}` : 'sev-ok'}`} onClick={() => { setActiveTab('problems'); setPanelOpen(true); }} title="Runtime alarms">
+            <span className="pdot" /> {nAlarm ? `${nAlarm} active alarm${nAlarm === 1 ? '' : 's'}` : 'No alarms'}
+          </button>
+        )}
+        <span className="lab-stat">{topo.nodes.length} devices · {topo.links.length} cables</span>
+        <div className="feats" title={health ? JSON.stringify(health.features, null, 1) : ''}>
+          <span className="chip">Linux {health?.kernel?.split('-')[0]}</span>
+          {[['HSR', feat.hsr], ['PRP', feat.prp], ['HSR RedBox', feat.hsrRedbox], ['PTP', feat.ptp4l], ['LLDP', feat.lldpd]].map(([k, ok]) => (
+            <span key={k} className={`chip ${ok ? 'chip-ok' : 'chip-bad'}`}>{k}</span>
+          ))}
+        </div>
       </header>
 
       <div className="main">
         <aside className="palette">
-          {Object.entries(groups).map(([vendor, items]) => (
-            <div key={vendor}>
-              <div className="pal-group">{VENDOR_LABEL[vendor] || vendor}</div>
-              {items.map(([type, c]) => (
+          <div className="pal-search">
+            <input placeholder="Search devices / features…" value={palQ} onChange={(e) => setPalQ(e.target.value)} />
+          </div>
+          {Object.entries(groups).map(([vendor, all]) => {
+            const q = palQ.trim().toLowerCase();
+            const items = q ? all.filter(([t, c]) => [t, c.label, c.model, c.description, ...(c.features || [])].join(' ').toLowerCase().includes(q)) : all;
+            if (!items.length) return null;
+            const open = q || !palClosed[vendor];
+            return (
+            <div key={vendor} className="pal-sec">
+              <div className="pal-group" onClick={() => setPalClosed((p) => ({ ...p, [vendor]: !p[vendor] }))}>
+                <span><Icon name={open ? 'down' : 'right'} size={11} /> {VENDOR_LABEL[vendor] || vendor}</span><span className="cnt">{items.length}</span>
+              </div>
+              {open && items.map(([type, c]) => (
                 <div key={type} className="pal-item" draggable
                   onDragStart={(e) => e.dataTransfer.setData('application/netsim', type)}
                   onDoubleClick={() => addNode(type, rf.screenToFlowPosition({ x: 400, y: 300 }))}
                   title={`${c.model || c.label}\n${c.description || ''}\n\nPorts: ${c.ports.map((p) => p.label).join(', ')}${c.portSpec?.max ? ` (${c.portSpec.min}–${c.portSpec.max})` : ''}\n\nFeatures:\n${(c.features || []).map((f) => `• ${f}`).join('\n')}`}>
-                  <DeviceIcon kind={c.icon} size={28} />
-                  <span>{c.label}</span>
+                  <div className={`pal-ico role-${c.role}`}><DeviceIcon kind={c.icon} size={24} /></div>
+                  <div className="pal-txt"><div className="pal-label">{c.label}</div><div className="pal-model">{c.model}</div></div>
                 </div>
               ))}
             </div>
-          ))}
+            );
+          })}
           <div className="legend">
             <div><i style={{ background: '#3fa7ff' }} /> LAN A</div>
             <div><i style={{ background: '#ff9f43' }} /> LAN B</div>
@@ -392,23 +490,27 @@ function Editor() {
             >
               <Background gap={24} color="#2a3441" />
               <Controls />
-              <MiniMap pannable zoomable nodeColor="#3b4a5c" maskColor="rgba(0,0,0,.4)" />
+              <MiniMap pannable zoomable style={{ width: 170, height: 110 }} nodeBorderRadius={6}
+                nodeColor={(nd) => ({ switch: '#8a7a55', danp: '#5a7896', danh: '#7a6a96', router: '#6a7896' }[nd.data?.role] || '#5f7a95')}
+                maskColor="rgba(8,11,16,.65)" />
             </ReactFlow>
             {!topo.nodes.length && <div className="empty-hint">Drag perangkat dari kiri, atau pilih <b>Examples…</b> di toolbar</div>}
           </div>
 
-          <div className="splitter" onMouseDown={(e) => {
+          <div className="splitter" style={{ display: panelOpen ? undefined : 'none' }} onMouseDown={(e) => {
             const y0 = e.clientY; const h0 = panelH;
             const mv = (ev) => setPanelH(Math.max(120, Math.min(window.innerHeight - 200, h0 - (ev.clientY - y0))));
-            const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); };
+            const up = () => { document.body.classList.remove('resizing'); window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); };
+            document.body.classList.add('resizing');
             window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
           }} />
 
-          <div className="panel" style={{ height: panelH }}>
+          <div className="panel" style={{ height: panelOpen ? panelH : 31 }}>
             <div className="tabs">
+              <div className="tab tab-toggle" title={panelOpen ? 'Collapse panel' : 'Expand panel'} onClick={() => setPanelOpen((o) => !o)}><Icon name={panelOpen ? 'down' : 'right'} size={12} /></div>
               {tabsAll.map((t) => (
                 <div key={t.key} className={`tab ${t.key === active ? 'active' : ''}`} onClick={() => setActiveTab(t.key)}>
-                  {t.kind === 'cap' ? '🔍 ' : t.kind === 'term' ? '⌨ ' : ''}{t.title}
+                  {t.kind === 'cap' ? <Icon name="capture" size={12} /> : t.kind === 'term' ? <Icon name="terminal" size={12} /> : null} {t.title}
                   {t.kind !== 'log' && <span className="x" onClick={(e) => { e.stopPropagation(); setTabs((ts) => ts.filter((x) => x.key !== t.key)); }}>×</span>}
                 </div>
               ))}
@@ -418,6 +520,11 @@ function Editor() {
                 ? <Terminal key={t.key} nodeId={t.nodeId} mode={t.mode} visible={t.key === active} />
                 : <CaptureView key={t.key} cap={t} visible={t.key === active} />))}
               {active === 'log' && <pre className="log full">{log || 'No backend output yet.'}</pre>}
+              {active === 'problems' && (
+                <ProblemsView problems={problems} alarms={alarms} running={running} topo={topo}
+                  onSelect={(kind, id) => { setSel({ kind, id }); const n = topo.nodes.find((x) => x.id === id); if (n) rf.setCenter(n.x + 80, n.y + 35, { zoom: rf.getZoom(), duration: 400 }); }}
+                  onAck={(id) => api.ackAlarm(id).then(onAlarms).catch(() => {})} />
+              )}
             </div>
           </div>
         </div>
@@ -450,10 +557,10 @@ function Editor() {
             const na = topo.nodes.find((x) => x.id === l.a.node); const nb = topo.nodes.find((x) => x.id === l.b.node);
             return (
               <>
-                <div className="ctx-title">Cable {na.name} ⟷ {nb.name}</div>
+                <div className="ctx-title">Cable {na.name} – {nb.name}</div>
                 <div onClick={() => onAction('capture', l.id, 'a')}>Capture @ {na.name}</div>
                 <div onClick={() => onAction('capture', l.id, 'b')}>Capture @ {nb.name}</div>
-                <div onClick={() => onAction('toggleLink', l.id)}>{l.up === false ? 'Reconnect cable' : 'Cut cable ✂'}</div>
+                <div onClick={() => onAction('toggleLink', l.id)}>{l.up === false ? 'Reconnect cable' : 'Cut cable'}</div>
                 <hr />
                 <div className="danger" onClick={() => onAction('deleteLink', l.id)}>Delete cable</div>
               </>

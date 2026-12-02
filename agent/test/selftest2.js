@@ -174,6 +174,55 @@ await section('mirror: port mirroring', async () => {
   check('monitor port sees mirrored ICMP', n >= 4, `${n} packets`);
 });
 
+await section('ip: subnet masks other than /24', async () => {
+  await lab.sync({
+    nodes: [
+      { id: 'sw', type: 'switch', name: 'SW' },
+      { id: 'a', type: 'pc', name: 'A', config: { ip: '10.20.0.1/25' } },
+      { id: 'b', type: 'pc', name: 'B', config: { ip: '10.20.0.100/255.255.255.128' } },
+      { id: 'c', type: 'pc', name: 'C', config: { ip: '10.20.0.130 255.255.255.128' } },
+      { id: 'd', type: 'pc', name: 'D', config: { ip: '10.20.0.131/30' } },
+    ],
+    links: [L('l1', 'a', 'p1', 'sw', 'p1'), L('l2', 'b', 'p1', 'sw', 'p2'), L('l3', 'c', 'p1', 'sw', 'p3'), L('l4', 'd', 'p1', 'sw', 'p4')],
+  });
+  const st = await nodeStatus(lab, 'b');
+  check('dotted mask applied as /25', st.interfaces.find((i) => i.name === 'p1')?.addrs.includes('10.20.0.100/25'), JSON.stringify(st.interfaces.map((i) => i.addrs)));
+  check('same /25: A reaches B', (await ping('a', '10.20.0.100')) === 3);
+  check('"ip mask" form: C reaches D (/25 and /30 overlap)', (await ping('c', '10.20.0.131')) === 3);
+  check('different /25: A cannot reach C', (await ping('a', '10.20.0.130', 2)) === 0);
+});
+
+await section('alarms: loop storm, MAC flapping, PRP LAN loss', async () => {
+  const { AlarmMonitor } = await import('../src/alarms.js');
+  const mon = new AlarmMonitor(lab);
+  try {
+    await lab.sync({
+      nodes: [{ id: 's1', type: 'switch', name: 'S1' }, { id: 's2', type: 'switch', name: 'S2' }, { id: 's3', type: 'switch', name: 'S3' },
+        { id: 'a', type: 'pc', name: 'A', config: { ip: '10.3.0.1/24' } }],
+      links: [L('x1', 's1', 'p1', 's2', 'p1'), L('x2', 's2', 'p2', 's3', 'p1'), L('x3', 's3', 'p2', 's1', 'p2'), L('x4', 'a', 'p1', 's1', 'p3')],
+    });
+    await nsRun(lab.nsOf('a'), 'arping', ['-c', '1', '-w', '1', '-I', 'p1', '10.3.0.9'], { allowFail: true });
+    await nsRun(lab.nsOf('a'), 'ping', ['-c', '2', '-W', '1', '-b', '10.3.0.255'], { allowFail: true });
+    await sleep(7000);
+    const act = mon.list().active;
+    check('broadcast storm / loop alarm raised', act.some((x) => /storm|flapping/i.test(x.text)), JSON.stringify(act.map((x) => x.text.slice(0, 80))));
+    await lab.destroyAll();
+    await lab.sync({
+      nodes: [{ id: 'swa', type: 'switch', name: 'LAN-A' }, { id: 'swb', type: 'switch', name: 'LAN-B' },
+        { id: 'd1', type: 'danp', name: 'D1', config: { ip: '10.2.0.1/24' } }, { id: 'd2', type: 'danp', name: 'D2', config: { ip: '10.2.0.2/24' } }],
+      links: [L('l1', 'd1', 'p1', 'swa', 'p1'), L('l2', 'd1', 'p2', 'swb', 'p1'), L('l3', 'd2', 'p1', 'swa', 'p2'), L('l4', 'd2', 'p2', 'swb', 'p2')],
+    });
+    await lab.setLinkUp('l1', false);
+    await sleep(4500);
+    const act2 = mon.list().active;
+    check('PRP LAN A lost alarm', act2.some((x) => x.source === 'd1' && /LAN A lost/.test(x.text)), JSON.stringify(act2.map((x) => x.text.slice(0, 80))));
+    check('cable cut alarm', act2.some((x) => x.source === 'l1'));
+    await lab.setLinkUp('l1', true);
+    await sleep(4500);
+    check('PRP alarm cleared after repair', !mon.list().active.some((x) => x.source === 'd1') && mon.list().history.some((x) => x.source === 'd1'));
+  } finally { clearInterval(mon.timer); }
+});
+
 await section('templates: digital substation presets', async () => {
   const { CATALOG } = await import('../src/catalog.js');
   const T = (id, type, cfg = {}) => ({ id, type, name: id, config: { ...structuredClone(CATALOG[type].defaults), ...cfg } });
@@ -185,7 +234,7 @@ await section('templates: digital substation presets', async () => {
       T('rb', 'hirschmann-rsp-prp'),
       T('gps', 'gps-clock', { ip: '10.4.0.1/24' }),
       T('plc', 'plc-m580', { ip: '10.4.0.30/24' }),
-      T('rtu', 'rtu-gateway', { ip: '10.4.0.40/24', apps: { ...CATALOG['rtu-gateway'].defaults.apps, modbusClient: { enabled: true, target: '10.4.0.30', interval: 300 } } }),
+      T('rtu', 'rtu-gateway', { ip: '10.4.0.40/24', apps: { ...CATALOG['rtu-gateway'].defaults.apps, modbusClient: { enabled: true, target: '10.4.0.30', interval: 300 }, mmsClient: { enabled: true, target: '10.4.0.21', interval: 300 } } }),
     ],
     links: [L('a1', 'mu', 'p1', 'swa', 'p1'), L('b1', 'mu', 'p2', 'swb', 'p1'), L('a2', 'ied', 'p1', 'swa', 'p2'), L('b2', 'ied', 'p2', 'swb', 'p2'),
       L('a3', 'rb', 'p1', 'swa', 'p3'), L('b3', 'rb', 'p2', 'swb', 'p3'), L('i1', 'gps', 'p1', 'rb', 'p3'), L('i2', 'plc', 'p1', 'rb', 'p4'), L('i3', 'rtu', 'p1', 'rb', 'p5')],
@@ -199,6 +248,17 @@ await section('templates: digital substation presets', async () => {
   const rtu = await nodeStatus(lab, 'rtu');
   check('RTU polls PLC over Modbus/TCP', rtu.apps?.modbusClient?.ok > 2, JSON.stringify(rtu.apps?.modbusClient));
   check('RTU reaches IED through RedBox', (await ping('rtu', '10.4.0.21')) === 3);
+  const mc = rtu.apps?.mmsClient;
+  check('MMS client associated and browsed IED model', !mc?.error && mc?.domains?.includes('iedPROT') && mc?.model?.iedPROT?.includes('XCBR1'), JSON.stringify({ error: mc?.error, domains: mc?.domains }));
+  check('MMS read: XCBR1 Pos closed, MMXU1 current', mc?.values?.['iedPROT/XCBR1.ST.Pos.stVal'] === 'on' && mc?.values?.['iedMEAS/MMXU1.MX.A.phsA.cVal.mag.f'] > 50, JSON.stringify(mc?.values && Object.entries(mc.values).slice(0, 6)));
+  const st0 = (await nodeStatus(lab, 'ied')).apps?.goosePub?.stNum;
+  lab.appCommand('rtu', { cmd: 'mms-operate', ref: 'iedPROT/CSWI1', close: false });
+  await sleep(1500);
+  const ied2 = await nodeStatus(lab, 'ied');
+  const rtu2 = await nodeStatus(lab, 'rtu');
+  check('MMS operate opens breaker on IED', ied2.apps?.mmsServer?.breaker === 'off' && /success/.test(rtu2.apps?.mmsClient?.lastCmd), rtu2.apps?.mmsClient?.lastCmd);
+  check('breaker change published by GOOSE (stNum+1)', ied2.apps?.goosePub?.stNum === st0 + 1, `${st0} -> ${ied2.apps?.goosePub?.stNum}`);
+  check('MMS client sees breaker open', rtu2.apps?.mmsClient?.values?.['iedPROT/XCBR1.ST.Pos.stVal'] === 'off');
 });
 
 await lab.destroyAll();
