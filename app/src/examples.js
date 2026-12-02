@@ -68,4 +68,36 @@ export const EXAMPLES = [
       links: [L('v1', 'a', 'p1', 'sw', 'p1'), L('v2', 'b', 'p1', 'sw', 'p2'), L('v3', 'c', 'p1', 'sw', 'p3')],
     },
   },
+  {
+    name: 'Digital substation: MU + IED + GPS (PRP)',
+    topo: {
+      nodes: [
+        N('swa', 'hirschmann-rsp', 'LAN-A', 340, 40),
+        N('swb', 'hirschmann-rsp', 'LAN-B', 340, 400),
+        N('mu', 'merging-unit', 'MU-Bay1', 40, 220, { ip: '10.4.0.11/24' }),
+        N('ied', 'ied-relay-prp', 'Relay-Bay1', 640, 220, { ip: '10.4.0.21/24', apps: { svSub: { enabled: true } } }),
+        N('rb', 'hirschmann-rsp-prp', 'RSP-RedBox', 340, 220),
+        N('gps', 'gps-clock', 'GPS-Clock', 120, -100, { ip: '10.4.0.1/24' }),
+        N('rtu', 'rtu-gateway', 'Gateway', 560, -100, { ip: '10.4.0.40/24', apps: { modbusClient: { enabled: true, target: '10.4.0.30' } } }),
+        N('plc', 'plc-m580', 'PLC', 340, -160, { ip: '10.4.0.30/24' }),
+      ],
+      links: [L('a1', 'mu', 'p1', 'swa', 'p1'), L('b1', 'mu', 'p2', 'swb', 'p1'), L('a2', 'ied', 'p1', 'swa', 'p2'), L('b2', 'ied', 'p2', 'swb', 'p2'),
+        L('a3', 'rb', 'p1', 'swa', 'p3'), L('b3', 'rb', 'p2', 'swb', 'p3'), L('i1', 'gps', 'p1', 'rb', 'p3'), L('i2', 'plc', 'p1', 'rb', 'p4'), L('i3', 'rtu', 'p1', 'rb', 'p5')],
+    },
+  },
+  {
+    name: 'MRP ring: 1 MRM + 3 MRC',
+    topo: {
+      nodes: [
+        N('m', 'hirschmann-mrm', 'BRS-MRM', 340, 20),
+        N('c1', 'hirschmann-mrc', 'BRS-1', 620, 220),
+        N('c2', 'hirschmann-mrc', 'BRS-2', 340, 420),
+        N('c3', 'hirschmann-mrc', 'BRS-3', 60, 220),
+        N('scada', 'scada', 'SCADA', 340, -160, { ip: '10.8.0.10/24', apps: { modbusClient: { target: '10.8.0.20' } } }),
+        N('plc', 'plc-m580', 'PLC', 340, 600, { ip: '10.8.0.20/24' }),
+      ],
+      links: [L('r1', 'm', 'p1', 'c1', 'p2'), L('r2', 'c1', 'p1', 'c2', 'p2'), L('r3', 'c2', 'p1', 'c3', 'p2'), L('r4', 'c3', 'p1', 'm', 'p2'),
+        L('e1', 'scada', 'p1', 'm', 'p3'), L('e2', 'plc', 'p1', 'c2', 'p3')],
+    },
+  },
 ];

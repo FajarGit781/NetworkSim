@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
+import { portsFor } from '../ports.js';
+import { FeatureSections, TemplateInfo } from './Features.jsx';
+import { Field, Text } from './ui.jsx';
 
 const MODE_LABEL = { switch: 'Switch only', 'prp-redbox': 'PRP RedBox', 'hsr-redbox': 'HSR RedBox (SAN)' };
 
@@ -31,29 +34,20 @@ export default function Inspector({ sel, topo, catalog, running, updateNode, upd
   return <LinkInspector l={l} topo={topo} catalog={catalog} updateLink={updateLink} onAction={onAction} running={running} />;
 }
 
-function Field({ label, children }) {
-  return <label className="field"><span>{label}</span>{children}</label>;
-}
-
-function Text({ value, onCommit, placeholder }) {
-  const [v, setV] = useState(value ?? '');
-  useEffect(() => setV(value ?? ''), [value]);
-  return <input value={v} placeholder={placeholder} onChange={(e) => setV(e.target.value)}
-    onBlur={() => v !== (value ?? '') && onCommit(v)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />;
-}
-
 function NodeInspector({ n, cat, topo, running, updateNode, onAction }) {
   const c = n.config || {};
   const set = (patch) => updateNode(n.id, { config: { ...c, ...patch } });
   const isSwitch = cat.role === 'switch';
   const mode = c.mode || cat.defaults?.mode || 'switch';
   const hasLre = cat.role === 'danp' || cat.role === 'danh' || (isSwitch && mode !== 'switch');
+  const ports = portsFor(cat, c);
   const portUsed = (pid) => topo.links.find((l) => (l.a.node === n.id && l.a.port === pid) || (l.b.node === n.id && l.b.port === pid));
 
   return (
     <div className="inspector">
       <h3>{n.name}</h3>
       <div className="muted small">{cat.label} · id {n.id}</div>
+      <TemplateInfo cat={cat} />
       <div className="btnrow">
         <button disabled={!running} onClick={() => onAction('console', n.id)}>{cat.cli ? 'CLI' : 'Console'}</button>
         <button disabled={!running} onClick={() => onAction('shell', n.id)}>Linux shell</button>
@@ -78,10 +72,20 @@ function NodeInspector({ n, cat, topo, running, updateNode, onAction }) {
       )}
 
       <h4>Ports</h4>
+      {cat.portSpec && !cat.portSpec.fixed && (
+        <Field label={`Port count (${cat.portSpec.min}–${cat.portSpec.max})`}>
+          <Text value={String(c.portCount ?? cat.portSpec.count)} onCommit={(v) => {
+            const k = Math.max(cat.portSpec.min, Math.min(cat.portSpec.max, Number(v) || cat.portSpec.count));
+            const used = topo.links.flatMap((l) => [l.a, l.b]).filter((e) => e.node === n.id).map((e) => Number(e.port.slice(1)));
+            if (used.some((x) => x > k)) return alert('Remove the cables on the higher ports first.');
+            set({ portCount: k });
+          }} />
+        </Field>
+      )}
       <table className="tbl">
         <thead><tr><th>Port</th><th>Role</th><th>Connected to</th>{isSwitch && <th>PVID</th>}{isSwitch && <th>Tagged</th>}</tr></thead>
         <tbody>
-          {cat.ports.map((p) => {
+          {ports.map((p) => {
             const l = portUsed(p.id);
             const peer = l && (l.a.node === n.id ? l.b : l.a);
             const peerNode = peer && topo.nodes.find((x) => x.id === peer.node);
@@ -117,6 +121,8 @@ function NodeInspector({ n, cat, topo, running, updateNode, onAction }) {
           <Field label="Mgmt VLAN"><Text value={String(c.mgmtVlan ?? 1)} onCommit={(v) => set({ mgmtVlan: Number(v) || 1 })} /></Field>
         </>
       )}
+
+      <FeatureSections n={n} cat={cat} c={c} set={set} running={running} ports={ports} />
 
       {hasLre && running && <LreTables nodeId={n.id} />}
     </div>
@@ -181,8 +187,8 @@ const fmtAge = (v) => (v === null || v === undefined || v === '-' ? '—' : type
 
 function LinkInspector({ l, topo, catalog, updateLink, onAction, running }) {
   const na = topo.nodes.find((x) => x.id === l.a.node); const nb = topo.nodes.find((x) => x.id === l.b.node);
-  const pl = (n, p) => catalog[n.type].ports.find((x) => x.id === p)?.label ?? p;
-  const freePorts = (n, cur) => catalog[n.type].ports.filter((p) => p.id === cur ||
+  const pl = (n, p) => portsFor(catalog[n.type], n.config).find((x) => x.id === p)?.label ?? p;
+  const freePorts = (n, cur) => portsFor(catalog[n.type], n.config).filter((p) => p.id === cur ||
     !topo.links.some((x) => (x.a.node === n.id && x.a.port === p.id) || (x.b.node === n.id && x.b.port === p.id)));
   const ne = l.netem || {};
   return (

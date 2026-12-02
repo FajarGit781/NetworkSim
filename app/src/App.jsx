@@ -6,13 +6,14 @@ import {
 import '@xyflow/react/dist/style.css';
 import { api, initApi } from './api.js';
 import { EXAMPLES } from './examples.js';
+import { portsFor, withTemplate } from './ports.js';
 import { DeviceIcon } from './components/icons.jsx';
 import Inspector from './components/Inspector.jsx';
 import Terminal from './components/Terminal.jsx';
 import CaptureView from './components/CaptureView.jsx';
 
 const EMPTY = { nodes: [], links: [] };
-const VENDOR_LABEL = { generic: 'Generic', hirschmann: 'Hirschmann-style', modicon: 'Modicon-style' };
+const VENDOR_LABEL = { generic: 'Generic', iec61850: 'Substation (IEC 61850)', hirschmann: 'Hirschmann-style', modicon: 'Modicon-style' };
 
 // ---------- canvas pieces ----------
 function DeviceNode({ data, selected }) {
@@ -91,6 +92,7 @@ function Editor() {
         try {
           const [c, h] = await Promise.all([api.catalog(), api.health()]);
           setCatalog(c); setHealth(h); setBackendErr('');
+          setTopo((t) => ({ ...t, nodes: t.nodes.filter((n) => c[n.type]).map((n) => ({ ...n, config: withTemplate(c[n.type], n.config) })) }));
           const lab = await api.lab();
           if (lab.nodes.length) setRunning(true);
           return;
@@ -154,7 +156,7 @@ function Editor() {
       const id = nextId('n', t.nodes);
       const count = t.nodes.filter((n) => n.type === type).length + 1;
       const base = cat.prompt || cat.label.split(' ')[0];
-      return { ...t, nodes: [...t.nodes, { id, type, name: `${base}-${count}`, x: pos.x, y: pos.y, config: { ...(cat.defaults || {}) } }] };
+      return { ...t, nodes: [...t.nodes, { id, type, name: `${base}-${count}`, x: pos.x, y: pos.y, config: structuredClone(cat.defaults || {}) }] };
     });
   };
 
@@ -173,7 +175,7 @@ function Editor() {
 
   const freePort = (t, nodeId) => {
     const n = t.nodes.find((x) => x.id === nodeId);
-    return catalog[n.type].ports.find((p) => !t.links.some((l) => (l.a.node === nodeId && l.a.port === p.id) || (l.b.node === nodeId && l.b.port === p.id)));
+    return portsFor(catalog[n.type], n.config).find((p) => !t.links.some((l) => (l.a.node === nodeId && l.a.port === p.id) || (l.b.node === nodeId && l.b.port === p.id)));
   };
 
   const onConnect = useCallback((c) => {
@@ -204,7 +206,7 @@ function Editor() {
       const l = topo.links.find((x) => x.id === id);
       const end = extra === 'b' ? l.b : l.a;
       const en = topo.nodes.find((x) => x.id === end.node);
-      const port = catalog[en.type].ports.find((p) => p.id === end.port)?.label;
+      const port = portsFor(catalog[en.type], en.config).find((p) => p.id === end.port)?.label;
       openTab({ key: `cap:${id}:${extra}:${Date.now()}`, kind: 'cap', linkId: id, side: extra, title: `${en.name} ${port}` });
     } else if (what === 'toggleLink') {
       const l = topo.links.find((x) => x.id === id);
@@ -229,7 +231,8 @@ function Editor() {
 
   const loadTopo = async (t) => {
     if (running) await stop();
-    setTopo(t); setSel(null);
+    setTopo({ ...t, nodes: t.nodes.filter((n) => catalog[n.type]).map((n) => ({ ...n, config: withTemplate(catalog[n.type], n.config) })) });
+    setSel(null);
     setTimeout(() => rf.fitView({ padding: 0.2 }), 50);
   };
   const saveProject = async () => {
@@ -253,8 +256,14 @@ function Editor() {
   const rfNodes = useMemo(() => (catalog ? topo.nodes.map((n) => {
     const cat = catalog[n.type];
     const mode = n.config?.mode;
-    const badge = cat.role === 'danp' ? 'DANP' : cat.role === 'danh' ? 'DANH'
-      : mode === 'prp-redbox' ? 'PRP RedBox' : mode === 'hsr-redbox' ? 'HSR RedBox' : cat.role === 'switch' ? 'Switch' : 'SAN';
+    const c = n.config || {};
+    const tags = [cat.role === 'danp' ? 'DANP' : cat.role === 'danh' ? 'DANH'
+      : mode === 'prp-redbox' ? 'PRP RedBox' : mode === 'hsr-redbox' ? 'HSR RedBox' : cat.role === 'switch' ? (c.mrp?.enabled ? `MRP ${c.mrp.role === 'mrm' ? 'MRM' : 'MRC'}` : c.stp?.enabled ? 'RSTP' : 'Switch') : cat.role === 'router' ? 'Router' : 'SAN'];
+    if (c.ptp?.enabled) tags.push(c.ptp.role === 'gm' ? 'PTP GM' : 'PTP');
+    if (c.apps?.goosePub?.enabled || c.apps?.gooseSub?.enabled) tags.push('GOOSE');
+    if (c.apps?.svPub?.enabled) tags.push('SV');
+    if (c.apps?.modbusServer?.enabled || c.apps?.modbusClient?.enabled) tags.push('Modbus');
+    const badge = tags.join(' · ');
     return {
       id: n.id, type: 'device', position: { x: n.x ?? 0, y: n.y ?? 0 }, selected: !!selNodes[n.id],
       data: { name: n.name, icon: cat.icon, ip: n.config?.ip, badge, role: cat.role, state: running ? 'live' : 'stopped' },
@@ -264,8 +273,8 @@ function Editor() {
   const rfEdges = useMemo(() => (catalog ? topo.links.map((l) => {
     const na = topo.nodes.find((x) => x.id === l.a.node); const nb = topo.nodes.find((x) => x.id === l.b.node);
     if (!na || !nb) return null;
-    const pa = catalog[na.type].ports.find((p) => p.id === l.a.port)?.label;
-    const pb = catalog[nb.type].ports.find((p) => p.id === l.b.port)?.label;
+    const pa = portsFor(catalog[na.type], na.config).find((p) => p.id === l.a.port)?.label;
+    const pb = portsFor(catalog[nb.type], nb.config).find((p) => p.id === l.b.port)?.label;
     // LAN A/B colouring only for PRP: the port that is an LRE port of a PRP device decides it.
     const prpLan = (n, port) => {
       const c = catalog[n.type];
@@ -350,7 +359,7 @@ function Editor() {
                 <div key={type} className="pal-item" draggable
                   onDragStart={(e) => e.dataTransfer.setData('application/netsim', type)}
                   onDoubleClick={() => addNode(type, rf.screenToFlowPosition({ x: 400, y: 300 }))}
-                  title={`${c.label}\nPorts: ${c.ports.map((p) => p.label).join(', ')}`}>
+                  title={`${c.model || c.label}\n${c.description || ''}\n\nPorts: ${c.ports.map((p) => p.label).join(', ')}${c.portSpec?.max ? ` (${c.portSpec.min}–${c.portSpec.max})` : ''}\n\nFeatures:\n${(c.features || []).map((f) => `• ${f}`).join('\n')}`}>
                   <DeviceIcon kind={c.icon} size={28} />
                   <span>{c.label}</span>
                 </div>
@@ -429,7 +438,7 @@ function Editor() {
                 <div onClick={() => onAction('shell', n.id)}>Linux shell</div>
                 {topo.links.filter((l) => l.a.node === n.id || l.b.node === n.id).map((l) => (
                   <div key={l.id} onClick={() => onAction('capture', l.id, l.a.node === n.id ? 'a' : 'b')}>
-                    Capture on {c.ports.find((p) => p.id === (l.a.node === n.id ? l.a.port : l.b.port))?.label}
+                    Capture on {portsFor(c, n.config).find((p) => p.id === (l.a.node === n.id ? l.a.port : l.b.port))?.label}
                   </div>
                 ))}
                 <hr />

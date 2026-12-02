@@ -29,7 +29,7 @@ npm start                       # build GUI + buka Electron; VM & backend dinyal
 
 Self-test emulator (di dalam VM):
 ```sh
-limactl shell netsim -- sudo node ~/Documents/NetworkSim/agent/test/selftest.js
+limactl shell netsim -- sh -c 'cd /Users/$USER/Documents/NetworkSim/agent && sudo NETSIM_PREFIX=ntst NETSIM_VETH=vt node test/selftest.js && sudo NETSIM_PREFIX=ntst NETSIM_VETH=vt node test/selftest2.js'
 ```
 
 ## Build installer
@@ -53,7 +53,10 @@ npm run dist:win     # release/NetworkSim Setup x.y.z.exe
 | Cut cable, delay/loss | ✅ |
 | Capture live + dissector HSR/PRP/supervision + filter + export .pcap / buka di Wireshark | ✅ |
 | HSR modeu, coupling HSR↔PRP (hsrredboxprpa/b), QuadBox | ⏳ belum |
-| RSTP / MRP | ⏳ belum |
+| RSTP (bridge STP), MRP manager/client (`mrp.py`, recovery 200/500 ms) | ✅ |
+| LLDP, port mirroring, IGMP snooping, jumlah port dinamis | ✅ |
+| GOOSE / SV 9-2LE / Modbus TCP (`proto/ied.py`), PTP ptp4l (GM/slave, DAN: port A/B) | ✅ |
+| 26 template perangkat siap pakai: IED relay PRP/HSR, Merging Unit, Bay Controller, RTU/Gateway, GPS Clock, SCADA, M580, eX80 RIO, RSP PRP/HSR RedBox, BOBCAT MRM/MRC, GREYHOUND, dll. | ✅ |
 | Windows: kernel WSL2 dengan modul `hsr` | ⚠️ belum diverifikasi |
 
 Spesifikasi perangkat: [docs/device-models.md](docs/device-models.md).

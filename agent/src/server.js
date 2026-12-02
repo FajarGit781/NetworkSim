@@ -15,9 +15,10 @@ import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { WebSocketServer } from 'ws';
 import { Lab } from './lab.js';
-import { CATALOG } from './catalog.js';
+import { CATALOG, catalogForGui } from './catalog.js';
 import { HiosCli } from './cli/hios.js';
 import { readLreTables } from './lre.js';
+import { nodeStatus, nodeExec } from './status.js';
 import { log, run, nsIpJson } from './sh.js';
 
 const PORT = Number(process.env.NETSIM_PORT || 7070);
@@ -43,8 +44,9 @@ async function health() {
     prpRedbox: await probe([...base, 'interlink', 'nsimpe', 'proto', '1']),
   };
   for (const d of ['nsimpa', 'nsimpc', 'nsimpe']) await run('ip', ['link', 'del', d], { allowFail: true });
-  features.tcpdump = (await run('which', ['tcpdump'], { allowFail: true })).ok;
-  return { ok: true, kernel, features, version: '0.1.0' };
+  for (const t of ['tcpdump', 'lldpd', 'ptp4l', 'python3', 'traceroute']) features[t] = (await run('which', [t], { allowFail: true })).ok;
+  features.mstpd = (await run('which', ['mstpd'], { allowFail: true })).ok;
+  return { ok: true, kernel, features, version: '0.2.0' };
 }
 
 function send(res, code, body) {
@@ -71,13 +73,22 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') return send(res, 204, {});
     if (p[0] !== 'api') return send(res, 404, { error: 'not found' });
     if (p[1] === 'health') return send(res, 200, await health());
-    if (p[1] === 'catalog') return send(res, 200, CATALOG);
+    if (p[1] === 'catalog') return send(res, 200, catalogForGui());
     if (p[1] === 'lab' && req.method === 'GET') return send(res, 200, lab.snapshot());
     if (p[1] === 'lab' && req.method === 'PUT') return send(res, 200, await lab.sync(await body(req)));
     if (p[1] === 'lab' && req.method === 'DELETE') { await lab.destroyAll(); return send(res, 200, lab.snapshot()); }
     if (p[1] === 'links' && p[3] === 'state' && req.method === 'POST') {
       await lab.setLinkUp(p[2], !!(await body(req)).up);
       return send(res, 200, lab.snapshot());
+    }
+    if (p[1] === 'stats') return send(res, 200, await lab.stats());
+    if (p[1] === 'nodes' && p[3] === 'status') return send(res, 200, await nodeStatus(lab, p[2]));
+    if (p[1] === 'nodes' && p[3] === 'exec' && req.method === 'POST') return send(res, 200, await nodeExec(lab, p[2], await body(req)));
+    if (p[1] === 'nodes' && p[3] === 'app' && req.method === 'POST') { lab.appCommand(p[2], await body(req)); return send(res, 200, { ok: true }); }
+    if (p[1] === 'nodes' && p[3] === 'config' && req.method === 'POST') {
+      const patch = await body(req);
+      const cfg = await lab.updateConfig(p[2], (c) => Object.assign(c, patch));
+      return send(res, 200, cfg);
     }
     if (p[1] === 'nodes' && p[3] === 'lre') return send(res, 200, await readLreTables(lab, p[2]));
     if (p[1] === 'nodes' && p[3] === 'ifaces') return send(res, 200, await nsIpJson(lab.nsOf(p[2]), 'link', 'show'));

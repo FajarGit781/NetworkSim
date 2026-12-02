@@ -99,7 +99,7 @@ export class HiosCli {
 
   portByLabel(label) {
     if (label === 'lre' || label === 'prp/1' || label === 'hsr/1') return { id: 'lre', label };
-    const p = this.cat.ports.find((x) => x.label === label || x.id === label);
+    const p = this.lab.ports(this.node).find((x) => x.label === label || x.id === label);
     if (!p) throw new Error(`Invalid interface ${label}`);
     return p;
   }
@@ -269,7 +269,7 @@ export class HiosCli {
     if (w(0) === 'port' || (w(0) === 'interface' && w(1) !== 'counters')) {
       const links = await nsIpJson(ns, 'link', 'show');
       this.out('Interface  Name    Admin  Link   Role');
-      for (const p of this.cat.ports) {
+      for (const p of this.lab.ports(this.node)) {
         const l = links.find((x) => x.ifname === p.id);
         const admin = (c.ports[p.id]?.enabled === false) ? 'Down' : 'Up';
         const up = l && l.operstate === 'UP' ? 'Up' : 'Down';
@@ -281,7 +281,7 @@ export class HiosCli {
     if (w(0) === 'interface' && w(1) === 'counters') {
       const links = await nsIpJson(ns, 'link', 'show');
       this.out('Interface  RxPkts      TxPkts      RxErr  TxErr  RxDrop');
-      for (const p of this.cat.ports) {
+      for (const p of this.lab.ports(this.node)) {
         const s = links.find((x) => x.ifname === p.id)?.stats64;
         if (!s) continue;
         this.out(`${pad(p.label, 11)}${pad(s.rx.packets, 12)}${pad(s.tx.packets, 12)}${pad(s.rx.errors, 7)}${pad(s.tx.errors, 7)}${s.rx.dropped}`);
@@ -296,7 +296,7 @@ export class HiosCli {
       for (const e of rows) {
         if (e.flags?.includes?.('self') && !e.master) continue;
         const port = e.ifname === 'ilbr' ? (c.mode === 'prp-redbox' ? 'prp/1' : 'hsr/1') :
-          (this.cat.ports.find((p) => p.id === e.ifname)?.label ?? e.ifname);
+          (this.lab.ports(this.node).find((p) => p.id === e.ifname)?.label ?? e.ifname);
         this.out(`${pad(e.mac, 19)}${pad(e.vlan ?? '-', 6)}${pad(port, 11)}${e.state === 'permanent' ? 'permanent' : 'learned'}`);
       }
       return;
@@ -333,7 +333,7 @@ export class HiosCli {
   bridgePortList() {
     const c = this.node.config;
     const lre = new Set(c.mode !== 'switch' ? this.cat.lrePorts : []);
-    const list = this.cat.ports.filter((p) => !lre.has(p.id));
+    const list = this.lab.ports(this.node).filter((p) => !lre.has(p.id));
     if (c.mode !== 'switch') list.unshift({ id: 'lre', label: c.mode === 'prp-redbox' ? 'prp/1' : 'hsr/1' });
     return list;
   }

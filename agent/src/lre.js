@@ -4,6 +4,7 @@
 import { readFile } from 'node:fs/promises';
 import { CATALOG } from './catalog.js';
 import { nsBridgeTry, nsIpJson } from './sh.js';
+import { stateFile } from './lab.js';
 
 const DEBUGFS = '/sys/kernel/debug/hsr';
 const MAC_RE = /([0-9a-f]{2}(?::[0-9a-f]{2}){5})/gi;
@@ -43,7 +44,7 @@ export async function readLreTables(lab, nodeId) {
   if (cat.role === 'switch' && node.config.mode === 'prp-redbox') {
     // userspace LRE publishes its own tables
     try {
-      const st = JSON.parse(await readFile(`/run/netsim/redbox_${nodeId}.json`, 'utf8'));
+      const st = JSON.parse(await readFile(stateFile(nodeId), 'utf8'));
       return { nodes: st.nodes, proxy: st.proxy, stats: st.stats, lreStats: true, note: '' };
     } catch {
       return { nodes: [], proxy: [], stats: null, note: '(PRP RedBox starting…)' };
