@@ -1,7 +1,7 @@
 {
   "name": "networksim",
   "productName": "NetworkSim",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Industrial network emulator with PRP/HSR, VLAN and packet capture",
   "main": "electron/main.cjs",
   "type": "module",

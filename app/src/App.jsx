@@ -106,6 +106,57 @@ function Editor() {
 
   const notify = (m) => { setToast(m); setTimeout(() => setToast(''), 4000); };
 
+  // ----- undo / redo -----
+  // Every topology change is recorded; bursts (dragging a device, typing in a field) are merged
+  // into one step once the topology has been quiet for 400 ms.
+  const hist = useRef({ past: [], future: [], last: topo, base: null, timer: null, skip: false });
+  const [, setHistTick] = useState(0);
+  const flushHist = () => {
+    const h = hist.current;
+    if (!h.timer) return;
+    clearTimeout(h.timer); h.timer = null;
+    h.past.push(h.base); if (h.past.length > 200) h.past.shift();
+    h.future = [];
+    setHistTick((x) => x + 1);
+  };
+  useEffect(() => {
+    const h = hist.current;
+    if (topo === h.last) return;
+    if (h.skip) { h.skip = false; h.last = topo; return; }
+    if (!h.timer) { h.base = h.last; setHistTick((x) => x + 1); }
+    h.last = topo;
+    clearTimeout(h.timer);
+    h.timer = setTimeout(flushHist, 400);
+  }, [topo]); // eslint-disable-line react-hooks/exhaustive-deps
+  const travel = (from, to) => {
+    flushHist();
+    const h = hist.current;
+    if (!h[from].length) return;
+    h[to].push(h.last);
+    const t = h[from].pop();
+    h.skip = true;
+    setTopo(t);
+    setSelNodes({});
+    setSel((s) => (s && (s.kind === 'node' ? t.nodes : t.links).some((x) => x.id === s.id) ? s : null));
+    setHistTick((x) => x + 1);
+  };
+  const undo = () => travel('past', 'future');
+  const redo = () => travel('future', 'past');
+  const canUndo = hist.current.past.length > 0 || !!hist.current.timer;
+  const canRedo = hist.current.future.length > 0;
+  useEffect(() => {
+    const onKey = (e) => {
+      const el = e.target;
+      if (el?.closest?.('input, textarea, select, [contenteditable="true"], .xterm')) return;
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+      else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
   // ----- backend connection -----
   useEffect(() => {
     let stop = false;
@@ -117,6 +168,7 @@ function Editor() {
         try {
           const [c, h] = await Promise.all([api.catalog(), api.health()]);
           setCatalog(c); setHealth(h); setBackendErr('');
+          hist.current.skip = true;   // template normalisation is not an undoable edit
           setTopo((t) => ({ ...t, nodes: t.nodes.filter((n) => c[n.type]).map((n) => ({ ...n, config: withTemplate(c[n.type], n.config) })) }));
           const lab = await api.lab();
           if (lab.nodes.length) setRunning(true);
@@ -205,7 +257,8 @@ function Editor() {
   const updateNode = (id, patch) => setTopo((t) => ({ ...t, nodes: t.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)) }));
   const updateLink = (id, patch) => setTopo((t) => ({ ...t, links: t.links.map((l) => (l.id === id ? { ...l, ...patch } : l)) }));
   const deleteNode = (id) => {
-    setTopo((t) => ({ nodes: t.nodes.filter((n) => n.id !== id), links: t.links.filter((l) => l.a.node !== id && l.b.node !== id) }));
+    setTopo((t) => ({ ...t, nodes: t.nodes.filter((n) => n.id !== id), links: t.links.filter((l) => l.a.node !== id && l.b.node !== id) }));
+    setSelNodes((s) => { const n = { ...s }; delete n[id]; return n; });
     setTabs((ts) => ts.filter((x) => x.nodeId !== id));
     setSel(null);
   };
@@ -281,6 +334,7 @@ function Editor() {
     if (running) await stop();
     setTopo({ ...t, nodes: t.nodes.filter((n) => catalog[n.type]).map((n) => ({ ...n, config: withTemplate(catalog[n.type], n.config) })) });
     setSel(null);
+    setSelNodes({});
     setTimeout(() => rf.fitView({ padding: 0.2 }), 50);
   };
   const saveProject = async () => {
@@ -409,6 +463,10 @@ function Editor() {
           <button onClick={openProject}><Icon name="folder" /> Open</button>
           <button onClick={saveProject}><Icon name="save" /> Save</button>
         </div>
+        <div className="tgroup">
+          <button disabled={!canUndo} onClick={undo} title="Undo (Ctrl/Cmd+Z)"><Icon name="undo" /> Undo</button>
+          <button disabled={!canRedo} onClick={redo} title="Redo (Ctrl/Cmd+Shift+Z or Ctrl+Y)"><Icon name="redo" /> Redo</button>
+        </div>
         <select className="examples" value="" onChange={(e) => { const ex = EXAMPLES[Number(e.target.value)]; if (ex) loadTopo(structuredClone(ex.topo)); }}>
           <option value="">Example labs…</option>
           {EXAMPLES.map((ex, i) => <option key={ex.name} value={i}>{ex.name}</option>)}
@@ -522,7 +580,7 @@ function Editor() {
               {active === 'log' && <pre className="log full">{log || 'No backend output yet.'}</pre>}
               {active === 'problems' && (
                 <ProblemsView problems={problems} alarms={alarms} running={running} topo={topo}
-                  onSelect={(kind, id) => { setSel({ kind, id }); const n = topo.nodes.find((x) => x.id === id); if (n) rf.setCenter(n.x + 80, n.y + 35, { zoom: rf.getZoom(), duration: 400 }); }}
+                  onSelect={(kind, id) => { setSel({ kind, id }); setSelNodes(kind === 'node' ? { [id]: true } : {}); const n = topo.nodes.find((x) => x.id === id); if (n) rf.setCenter(n.x + 80, n.y + 35, { zoom: rf.getZoom(), duration: 400 }); }}
                   onAck={(id) => api.ackAlarm(id).then(onAlarms).catch(() => {})} />
               )}
             </div>
