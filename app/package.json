@@ -19,7 +19,8 @@
     "files": [
       "dist/index.html",
       "dist/assets/**",
-      "electron/**"
+      "electron/**",
+      "!electron/adhoc-sign.cjs"
     ],
     "extraResources": [
       {
@@ -47,6 +48,7 @@
     "asarUnpack": [
       "electron/lima-netsim.yaml"
     ],
+    "afterSign": "electron/adhoc-sign.cjs",
     "mac": {
       "target": ["dmg", "zip"],
       "category": "public.app-category.developer-tools"

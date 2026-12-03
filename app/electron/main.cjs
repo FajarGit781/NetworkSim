@@ -74,8 +74,13 @@ async function setupMac() {
   let server = path.join(agentDir(), 'src', 'server.js');
   if (app.isPackaged) {
     // the app bundle is not mounted in the VM: copy the agent in
-    await step(limactl, ['shell', LIMA_VM, '--', 'rm', '-rf', '/tmp/netsim-agent']);
-    await step(limactl, ['copy', '-r', agentDir(), `${LIMA_VM}:/tmp/netsim-agent`]);
+    // Copy into a fresh staging dir, then swap it in: `limactl copy` into an existing directory
+    // nests the folder (…/netsim-agent/agent/…), which left the backend without server.js.
+    const stage = `/tmp/netsim-agent-stage-${process.pid}`;
+    await step(limactl, ['shell', LIMA_VM, '--', 'rm', '-rf', stage]);
+    await step(limactl, ['copy', '-r', agentDir(), `${LIMA_VM}:${stage}`]);
+    await step(limactl, ['shell', LIMA_VM, '--', 'sudo', 'sh', '-c',
+      `test -f ${stage}/src/server.js && rm -rf /tmp/netsim-agent && mv ${stage} /tmp/netsim-agent`]);
     server = '/tmp/netsim-agent/src/server.js';
   }
   return { cmd: limactl, args: ['shell', LIMA_VM, '--', 'sudo', 'node', server] };
@@ -215,6 +220,15 @@ async function ensureAgent() {
   starting = true;
   try { await startAgent(); } finally { starting = false; }
 }
+
+// Only one NetworkSim at a time: a second launch focuses the existing window instead of
+// starting (and copying) a second backend.
+if (!app.requestSingleInstanceLock()) app.exit(0);
+app.on('second-instance', () => {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show(); win.focus();
+});
 
 app.whenReady().then(() => {
   createWindow();
