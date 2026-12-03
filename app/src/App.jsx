@@ -54,7 +54,18 @@ function CableEdge({ id, source, target, data, selected }) {
   const s = useInternalNode(source); const t = useInternalNode(target);
   if (!s || !t) return null;
   const A = box(s); const B = box(t);
-  const dx = B.x - A.x; const dy = B.y - A.y;
+  let dx = B.x - A.x; let dy = B.y - A.y;
+  // several cables between the same two devices: spread them side by side instead of stacking
+  if (data.par?.n > 1) {
+    const len = Math.hypot(dx, dy) || 1;
+    const flip = source < target ? 1 : -1;   // same side order whichever end the cable starts at
+    const nx = (-dy / len) * flip; const ny = (dx / len) * flip;
+    const room = Math.min(A.hw, A.hh, B.hw, B.hh) * 1.4;
+    const gap = Math.min(24, room / (data.par.n - 1));
+    const off = (data.par.i - (data.par.n - 1) / 2) * gap;
+    A.x += nx * off; A.y += ny * off; B.x += nx * off; B.y += ny * off;
+    dx = B.x - A.x; dy = B.y - A.y;
+  }
   const a = edgeOf(A, dx, dy); const b = edgeOf(B, -dx, -dy);
   const path = `M ${a.x} ${a.y} L ${b.x} ${b.y}`;
   const pa = edgeOf(A, dx, dy, 16); const pb = edgeOf(B, -dx, -dy, 16);
@@ -392,7 +403,9 @@ function Editor() {
     };
   }) : []), [topo.nodes, catalog, running, selNodes, marks]);
 
-  const rfEdges = useMemo(() => (catalog ? topo.links.map((l) => {
+  const rfEdges = useMemo(() => (catalog ? topo.links.map((l, _, all) => {
+    const pairKey = (x) => [x.a.node, x.b.node].sort().join('|');
+    const siblings = all.filter((x) => pairKey(x) === pairKey(l));
     const na = topo.nodes.find((x) => x.id === l.a.node); const nb = topo.nodes.find((x) => x.id === l.b.node);
     if (!na || !nb) return null;
     const pa = portsFor(catalog[na.type], na.config).find((p) => p.id === l.a.port)?.label;
@@ -406,7 +419,7 @@ function Editor() {
     const lan = prpLan(na, l.a.port) || prpLan(nb, l.b.port);
     return {
       id: l.id, source: l.a.node, target: l.b.node, type: 'cable', selected: sel?.kind === 'link' && sel.id === l.id,
-      data: { pa, pb, up: l.up !== false, running, lan, capturing: capturing.has(l.id), problem: marks.links[l.id]?.sev },
+      data: { par: { i: siblings.indexOf(l), n: siblings.length }, pa, pb, up: l.up !== false, running, lan, capturing: capturing.has(l.id), problem: marks.links[l.id]?.sev },
     };
   }).filter(Boolean) : []), [topo, catalog, running, sel, tabs, marks]); // eslint-disable-line react-hooks/exhaustive-deps
 
